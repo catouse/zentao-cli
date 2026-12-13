@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "zentao-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--ignore-scripts",
+        "zentao-cli@0.5.3",
+        "--prefer-password",
+        "--config",
+        "${PLUGIN_ROOT}/empty-config.json",
+        "--no-input",
+        "mcp",
+        "--transport",
+        "stdio"
+      ],
+      "runtime": {
+        "type": "node",
+        "version": "22"
+      },
+      "env": {
+        "ZENTAO_URL": "${ZENTAO_URL}",
+        "ZENTAO_ACCOUNT": "${ZENTAO_ACCOUNT}",
+        "ZENTAO_PASSWORD": "${ZENTAO_PASSWORD}",
+        "ZENTAO_TOKEN": "${ZENTAO_TOKEN}"
+      },
+      "disabledTools": ["zentao_switch_profile"],
+      "timeout": 30000
+    }
+  }
+}

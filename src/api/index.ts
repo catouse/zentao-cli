@@ -1,11 +1,14 @@
-import { ZentaoClient } from 'zentao-api';
-import { ZentaoError } from '../errors.js';
+import { ZentaoClient, type ActionAssistant } from 'zentao-api';
+import { resolveAssistant } from './assistant.js';
+import { mapSdkError, ZentaoError } from '../errors.js';
 import type { ServerConfig } from '../types/index.js';
 
 export { ZentaoClient };
 
 /** 创建 {@link ZentaoClient} 时的可选行为（TLS、超时等） */
 export interface ClientOptions {
+    /** Runtime-only operation attribution; an empty string disables the header. */
+    actionAssistant?: ActionAssistant;
     /** 为 true 时跳过 TLS 证书校验（仅 Node.js 运行时支持） */
     insecure?: boolean;
     /** 默认请求超时（毫秒） */
@@ -22,28 +25,40 @@ export function createClient(serverUrl: string, token?: string, options?: Client
         token,
         insecure: options?.insecure,
         timeout: options?.timeout,
+        actionAssistant: options?.actionAssistant ?? resolveAssistant(),
+    });
+}
+
+/** Bind cancellation to one SDK call without changing a shared client's state. */
+export function withRequestSignal(client: ZentaoClient, signal?: AbortSignal): ZentaoClient {
+    if (!signal) return client;
+    const optionsWithSignal = <T extends object>(options: T): T & { signal: AbortSignal } => {
+        const selected = ('signal' in options ? options.signal as AbortSignal | undefined : undefined) ?? signal;
+        if (selected.aborted) throw new ZentaoError('E5003');
+        return { ...options, signal: selected };
+    };
+    const transport = {
+        request: ((path: string, options = {}) => client.request(path, optionsWithSignal(options))) as ZentaoClient['request'],
+        fetch: (url, options, token, fetchOptions) => client.fetch(url, optionsWithSignal(options), token, fetchOptions),
+        getZentaoConfig: (options = {}) => client.getZentaoConfig(optionsWithSignal(options)),
+    } satisfies Pick<ZentaoClient, 'request' | 'fetch' | 'getZentaoConfig'>;
+    // SDK file batches and login must read and update the same session used by the transport.
+    return new Proxy(client, {
+        get(target, key, receiver) {
+            return Object.hasOwn(transport, key) ? Reflect.get(transport, key) : Reflect.get(target, key, receiver);
+        },
     });
 }
 
 /**
  * 获取禅道服务端配置。
  *
- * SDK 的 {@link ZentaoClient} 不提供该方法，且该接口位于 `/api.php/v2` 之外
- * （`{siteRoot}/?mode=getconfig`），因此这里基于 `client.siteUrl` 直接发起请求。
+ * Reuse the SDK's token-free config request and 24-hour in-memory cache.
  */
 export async function getServerConfig(client: ZentaoClient): Promise<ServerConfig> {
-    const url = `${client.siteUrl}/?mode=getconfig`;
-    const response = await fetch(url, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-    });
-    if (!response.ok) {
-        const body = await response.text().catch(() => '');
-        throw new ZentaoError('E2008', {
-            url,
-            status: String(response.status),
-            serverResponse: body,
-        });
+    try {
+        return await client.getZentaoConfig();
+    } catch (error) {
+        throw mapSdkError(error);
     }
-    return await response.json() as ServerConfig;
 }

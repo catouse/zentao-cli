@@ -1,241 +1,113 @@
-/**
- * CLI 入口：装配 Commander、注册子命令，并在捕获到 {@link ZentaoError} 时按 `--format` 渲染后退出。
- */
-import { Command, CommanderError } from 'commander';
+import { getModule } from './modules/helper.js';
+import { brandText } from './brand.js';
+import { kebabCase } from './modules/contract.js';
+import { CommanderError } from 'commander';
+import { createProgram, createRootCommand } from './cli.js';
 import { registerAllCommands } from './commands/index.js';
-import { ZentaoError, formatError } from './errors.js';
-import { getAllProfiles, getCurrentProfile, getUpdateCheckData, setConfigPath, setUpdateCheckData } from './config/store.js';
-import { asyncCheckForUpdate, showUpdateNotification, type UpdateCheckResult } from './utils/update-notifier.js';
-import { getCliVersion } from './utils/version.js';
+import { checkHelpTarget } from './commands/help.js';
+import { completionOptions } from './commands/autocomplete.js';
+import { findLocalSite } from './config/link-site.js';
+import { createClient } from './api/index.js';
+import type { GlobalOptions } from './types/index.js';
+import { ZentaoError, fileRecoveryDetails, formatError, mapSdkError } from './errors.js';
+import { setConfigPath } from './config/store.js';
+import { startCommandLifecycle, commandAbortReason, commandSignal } from './utils/lifecycle.js';
 
-/**
- * 在 Commander 正式解析之前，手动扫描 argv 查找 `--config`，
- * 若未命中则回退到 `ZENTAO_CONFIG_FILE` 环境变量。
- * 必须在任何 store 访问（如 getUpdateCheckData）之前调用。
- */
-function resolveCustomConfigPath(argv: readonly string[], env: NodeJS.ProcessEnv): void {
-    let customPath: string | undefined;
-    for (let i = 0; i < argv.length; i++) {
-        const arg = argv[i];
-        if (arg === '--config') {
-            customPath = argv[i + 1];
-            break;
-        }
-        if (arg.startsWith('--config=')) {
-            customPath = arg.slice('--config='.length);
-            break;
-        }
+const argv = process.argv.slice(2);
+function argumentValue(name: string): string | undefined {
+    let result: string | undefined;
+    for (let index = 0; index < argv.length; index++) {
+        const arg = argv[index];
+        if (arg === '--') break;
+        const separator = arg.indexOf('=');
+        const flag = separator < 0 ? arg : arg.slice(0, separator);
+        const option = program.options.find(option => option.long === flag || option.short === flag);
+        if (!option) continue;
+        // Required values can look like flags, including --assistant '--config=...'.
+        const value = separator >= 0 ? arg.slice(separator + 1) : option.required ? argv[++index] : undefined;
+        if (option.long === name) result = value;
     }
-    if (!customPath) {
-        const envPath = env.ZENTAO_CONFIG_FILE;
-        if (envPath && envPath.trim() !== '') {
-            customPath = envPath;
-        }
-    }
-    if (customPath && customPath.trim() !== '') {
-        setConfigPath(customPath);
-    }
+    return result;
 }
 
-resolveCustomConfigPath(process.argv.slice(2), process.env);
-
-/**
- * 支持 `zentao --version` 作为 `zentao version` 的别名。
- * 在 Commander 解析前手动检测，避免与内置 `--version` 行为冲突。
- */
-function showVersionAndExit(argv: readonly string[]): boolean {
-    if (!argv.includes('--version')) return false;
-
-    const version = getCliVersion();
-    let format: string | undefined;
-    for (let i = 0; i < argv.length; i++) {
-        if (argv[i] === '--format' && i + 1 < argv.length) { format = argv[i + 1]; break; }
-        if (argv[i].startsWith('--format=')) { format = argv[i].slice('--format='.length); break; }
-    }
-
-    if (format === 'json' || format === 'raw') {
-        const result: Record<string, unknown> = { cli: `zentao-cli ${version}` };
-        const profile = getCurrentProfile();
-        if (profile) {
-            result.server = profile.server;
-        }
-        console.log(JSON.stringify(result, null, 4));
-    } else {
-        console.log(`Zentao CLI: ${version}`);
-        const profile = getCurrentProfile();
-        if (profile) {
-            console.log(`Zentao Server: ${profile.serverConfig?.version ? profile.serverConfig.version.toUpperCase() : 'Unknown'} (${profile.server})`);
-        }
-    }
-
-    process.exit(0);
+function showsModuleHelp(module: string | undefined, action: string | undefined, remaining: string[]): boolean {
+    if (!remaining.length) return !action;
+    const isHelp = (word: string) => word === '--help' || word === '-h';
+    if (!remaining.some(isHelp)) return false;
+    if (!action || isHelp(remaining[0])) return true;
+    // A required business option can consume a literal "--help" as its value.
+    const resource = createProgram().commands.find(cmd => cmd.name() === module);
+    const command = resource?.commands.find(cmd => cmd.name() === action);
+    return (command?.parseOptions(remaining).unknown ?? remaining).some(isHelp);
 }
 
-showVersionAndExit(process.argv.slice(2));
-
-const program = new Command();
-
-function localizeHelpOutput(text: string): string {
-    return text
-        .replace(/^Usage:/gm, '用法:')
-        .replace(/^Options:/gm, '选项:')
-        .replace(/^Commands:/gm, '命令:')
-        .replace(/display help for command/g, '显示命令帮助');
-}
-
-program.configureOutput({
-    writeOut: (str) => process.stdout.write(localizeHelpOutput(str)),
-    writeErr: (str) => process.stderr.write(localizeHelpOutput(str)),
-});
-
-program
-    .name('zentao')
-    .description('禅道命令行工具，支持在你喜爱的终端里访问和操作禅道数据')
-    .version(getCliVersion(), '-V, --version-flag', '显示版本号')
-    .helpOption('-h, --help', '显示命令帮助')
-    .option('--format <format>', '输出格式 (markdown|json|raw)')
-    .option('--silent', '静默模式')
-    .option('--insecure', '跳过 SSL/TLS 证书验证')
-    .option('--timeout <ms>', '请求超时时间（毫秒）', parseInt)
-    .option('--config <config_file>', '指定自定义配置文件路径（亦可通过 ZENTAO_CONFIG_FILE 环境变量设置）')
-    .option('--machine-readable', '启用机器可读模式，简化格式，禁用颜色输出');
-
-registerAllCommands(program);
-
-program.addHelpText('after', () => {
-    try {
-        if (getAllProfiles().length === 0) {
-            return '\n提示：尚未登录禅道服务，请先执行以下命令登录：\n\n  zentao login -s <zentao_url> -u <account> -p <password>\n';
-        }
-    } catch {
-        // 配置文件不可读时静默忽略，不影响帮助输出
+async function discoveryVersion(options: GlobalOptions) {
+    let site: ReturnType<typeof findLocalSite>;
+    try { site = findLocalSite(options.profile); }
+    catch (error) {
+        // Keep help usable for repairing a malformed default configuration.
+        if (!options.profile && error instanceof ZentaoError && error.code === '1005') return undefined;
+        throw error;
     }
-    return '';
-});
-
-/**
- * Commander 在「仅有子命令、未指定子命令且无根级 action」时会 `help({ error: true })`，并以码 1 退出。
- * 无参运行应视为查看帮助，与 `-h` 一致以 0 退出。
- */
-program.exitOverride((err) => {
-    if (err.code === 'commander.executeSubCommandAsync') {
-        return;
-    }
-    const exitCode =
-        err instanceof CommanderError && err.code === 'commander.help' && err.exitCode === 1 ? 0 : err.exitCode;
-    process.exit(exitCode);
-});
-
-/** 不触发更新检查的子命令集合 */
-const EXCLUDED_COMMANDS = new Set([
-    'upgrade',
-    'version',
-    'mcp',
-    'autocomplete',
-    'completion',
-    'help',
-    '-h',
-    '--help',
-    '-V',
-    '--version-flag',
-]);
-
-/** 扫描 argv，找到第一个看起来像子命令的非选项参数 */
-function findSubcommand(argv: readonly string[]): string | undefined {
-    for (let i = 0; i < argv.length; i++) {
-        const arg = argv[i];
-        if (!arg.startsWith('-')) return arg;
-        // 跳过带参数的全局选项
-        if (arg === '--format' || arg === '--timeout' || arg === '--config') {
-            i++;
-        }
-    }
-    return undefined;
-}
-
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-/** 失败时短退避，避免网络不通时每次运行都重连 */
-const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
-
-const subcommand = findSubcommand(process.argv.slice(2));
-const shouldCheckUpdate = !subcommand || !EXCLUDED_COMMANDS.has(subcommand);
-
-let updateCheckPromise: Promise<UpdateCheckResult | null> | null = null;
-let updateAbortController: AbortController | null = null;
-
-if (shouldCheckUpdate) {
-    const updateData = getUpdateCheckData();
-    const now = Date.now();
-    const lastCheck = updateData?.lastCheck ? new Date(updateData.lastCheck).getTime() : 0;
-    const lastCheckFailed = updateData?.latestVersion === '';
-    const interval = lastCheckFailed ? FAILURE_BACKOFF_MS : ONE_DAY_MS;
-
-    if (now - lastCheck > interval) {
-        updateAbortController = new AbortController();
-        updateCheckPromise = asyncCheckForUpdate(updateAbortController.signal);
-    }
-}
-
-function canShowNotification(): boolean {
-    const opts = program.opts();
-    if (opts.silent) return false;
-    if (opts.machineReadable) return false;
-    if (opts.format === 'json' || opts.format === 'raw') return false;
-    if (!process.stderr.isTTY) return false;
-    return true;
-}
-
-/** 带超时竞速，但到期后主动 abort 正在进行的 fetch 并 unref 定时器，避免拖延进程退出 */
-async function raceWithTimeout<T>(
-    promise: Promise<T>,
-    timeoutMs: number,
-    onTimeout: () => void,
-): Promise<T | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeoutPromise = new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-            onTimeout();
-            resolve(null);
-        }, timeoutMs);
-        timer.unref?.();
+    if (!site) return undefined;
+    const cached = site.serverConfig?.version;
+    const age = Date.now() - Date.parse(site.loginTime ?? '');
+    // Login records an anonymously verified config. Match the SDK's 24-hour freshness window.
+    if (cached && age >= 0 && age <= 24 * 60 * 60 * 1000) return cached;
+    const client = createClient(site.server, undefined, {
+        timeout: options.timeout ?? site.timeout, insecure: options.insecure ?? site.insecure, actionAssistant: '',
     });
-    try {
-        return await Promise.race([promise, timeoutPromise]);
-    } finally {
-        if (timer) clearTimeout(timer);
+    try { return (await client.getZentaoConfig({ signal: commandSignal() })).version; }
+    catch (error) {
+        const mapped = mapSdkError(error);
+        if (cached && !commandSignal()?.aborted && mapped instanceof ZentaoError && ['1002', '5001', '5002'].includes(mapped.code)) return cached;
+        throw mapped;
     }
 }
 
-program.parseAsync(process.argv).then(async () => {
-    if (!updateCheckPromise || !updateAbortController) return;
-
-    if (!canShowNotification()) {
-        updateAbortController.abort();
-        return;
+const program = createRootCommand();
+let cleanup: (() => void) | undefined;
+program.hook('preAction', (_root, command) => {
+    const options = command.optsWithGlobals();
+    if (options.format === 'raw' && command.name() !== 'token' && !getModule(command.parent?.name() ?? '')?.actions.some(action => kebabCase(action.name) === command.name())) {
+        throw new ZentaoError('E2009', { option: 'raw', reason: 'raw 仅适用于具有原始服务端响应的业务命令' });
     }
-
-    const controller = updateAbortController;
-    const result = await raceWithTimeout(updateCheckPromise, 3000, () => controller.abort());
-
-    // 无论成功失败都记录时间戳：成功写入真实 latest，失败写入空字符串作为退避标记
-    try {
-        setUpdateCheckData({
-            lastCheck: new Date().toISOString(),
-            latestVersion: result?.latest ?? '',
-        });
-    } catch {
-        // 配置写入失败不影响主流程
-    }
-
-    if (result) {
-        showUpdateNotification(result);
-    }
-}).catch((error) => {
-    updateAbortController?.abort();
-    if (error instanceof ZentaoError) {
-        console.error(formatError(error, program.opts().format ?? 'markdown'));
-        process.exit(1);
-    }
-    console.error(error.message ?? error);
-    process.exit(1);
+    cleanup ??= startCommandLifecycle(options);
 });
+try {
+    const { operands, unknown } = program.parseOptions(argv);
+    const [name, action] = operands;
+    const options = program.opts<GlobalOptions>();
+    // Completion scripts pass the command being completed after "--", including its global options.
+    const completing = name === 'completion' && action === 'candidates';
+    const siteOptions = completing ? completionOptions(program, operands.slice(2)) : options;
+    const path = siteOptions.config ?? process.env[brandText('ZENTAO_CONFIG_FILE')];
+    if (path?.trim()) setConfigPath(path);
+    const listing = completing || (name === 'help' && (!action || getModule(action)))
+        || ((!name || getModule(name)) && showsModuleHelp(name, action, unknown));
+    let version: string | undefined;
+    if (listing && options.format !== 'raw') {
+        cleanup = startCommandLifecycle(siteOptions);
+        version = await discoveryVersion(siteOptions);
+        if (version && !completing) {
+            const [module, operation] = name === 'help' ? operands.slice(1) : operands;
+            checkHelpTarget(module, operation, version);
+        }
+    }
+    registerAllCommands(program, version);
+    await program.parseAsync(process.argv);
+} catch (error) {
+    if (error instanceof CommanderError && error.exitCode === 0) {
+        process.exitCode = 0;
+    } else {
+        const aborted = commandAbortReason();
+        const recovery = aborted && error && typeof error === 'object' && 'details' in error ? fileRecoveryDetails(error.details) : undefined;
+        const normalized = aborted ? new ZentaoError(aborted === 'deadline' ? 'E5001' : 'E5003', undefined, recovery)
+            : error instanceof CommanderError ? new ZentaoError('E2009', { option: 'argv', reason: error.message.replace(/^error: /, '').trim() })
+                : error instanceof ZentaoError ? error : mapSdkError(error);
+        const domain = normalized instanceof ZentaoError ? normalized : new ZentaoError('E2008', { url: '', status: '', serverResponse: normalized instanceof Error ? normalized.message : String(normalized) });
+        process.stderr.write(formatError(domain, argumentValue('--format') ?? 'table') + '\n');
+        process.exitCode = aborted === 'interrupt' || ['5003', '1008'].includes(domain.code) ? 130
+            : error instanceof CommanderError || ['2001', '2003', '2004', '2005', '2007', '2009'].includes(domain.code) ? 2 : 1;
+    }
+} finally { cleanup?.(); }

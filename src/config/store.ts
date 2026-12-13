@@ -1,14 +1,32 @@
+import { brandText } from '../brand.js';
 import Configstore from 'configstore';
-import { chmodSync, existsSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, rmdirSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import type { ConfigData, Profile, ServerConfig, UpdateCheckData, UserConfig } from '../types/index.js';
+import { z } from 'zod';
+import type { ConfigData, Profile, ServerConfig, UserConfig } from '../types/index.js';
 import { ZentaoError } from '../errors.js';
-import { DEFAULT_CONFIG } from './defaults.js';
+import { DEFAULT_CONFIG, preferences } from './defaults.js';
 
-/** 默认配置文件路径：~/.config/zentao/zentao.json */
+const configSchema = z.object({
+    currentProfile: z.string().optional(),
+    profiles: z.array(z.object({
+        server: z.string().url(),
+        account: z.string(),
+        token: z.string(),
+        // Older profiles may omit timestamps; preserve them and any unknown fields.
+        loginTime: z.string().optional(),
+        lastUsedTime: z.string().optional(),
+        user: z.record(z.string(), z.unknown()).optional(),
+        config: preferences.partial().passthrough().optional(),
+        serverConfig: z.object({ version: z.string() }).passthrough().optional(),
+    }).passthrough()).optional(),
+}).passthrough();
+
+/** Use an absolute XDG config root, otherwise retain the legacy ~/.config location. */
 function defaultConfigPath(): string {
-    return join(homedir(), '.config', 'zentao', 'zentao.json');
+    const xdg = process.env.XDG_CONFIG_HOME;
+    return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.config'), brandText('zentao'), brandText('zentao.json'));
 }
 
 /** 当前生效的配置文件路径，可通过 setConfigPath 在首次使用前覆盖 */
@@ -19,13 +37,12 @@ let store: Configstore | null = null;
 
 function getStore(): Configstore {
     if (!store) {
-        store = new Configstore('zentao-cli', {}, { configPath });
-        enforcePermissions();
+        store = new Configstore(brandText('zentao-cli'), undefined, { configPath, clearInvalidConfig: false });
     }
     return store;
 }
 
-/** 将配置文件权限收紧为仅当前用户可读（平台不支持 chmod 时静默忽略） */
+/** Restrict file access to the current user after a successful write. */
 function enforcePermissions(): void {
     try {
         if (existsSync(configPath)) {
@@ -34,6 +51,45 @@ function enforcePermissions(): void {
     } catch {
         // Ignore permission errors on platforms that don't support chmod
     }
+}
+
+/** Atomically persist related fields without exposing credential-bearing error messages. */
+function writeConfig(data: Partial<ConfigData>): void {
+    try {
+        getStore().set(data);
+        enforcePermissions();
+    } catch (error) {
+        const systemCode = (error as NodeJS.ErrnoException | undefined)?.code;
+        throw new ZentaoError('E1011', { path: configPath }, {
+            operation: 'write', reason: 'write_failed', path: configPath,
+            ...(systemCode ? { systemCode } : {}),
+        });
+    }
+}
+
+/** Serialize short read-modify-write sections across CLI processes; never hold across network I/O. */
+function transaction<T>(change: (data: ConfigData) => T): T {
+    const lock = `${configPath}.lock`;
+    let locked = false;
+    try {
+        mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
+        const deadline = Date.now() + 5000;
+        while (!locked) {
+            try { mkdirSync(lock, { mode: 0o700 }); locked = true; }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+                if (Date.now() >= deadline) throw new ZentaoError('E1011', { path: configPath }, { reason: 'lock_timeout', path: lock });
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+            }
+        }
+        const data = getConfigData();
+        const result = change(data);
+        writeConfig(data);
+        return result;
+    } catch (error) {
+        if (error instanceof ZentaoError) throw error;
+        throw new ZentaoError('E1011', { path: configPath }, { operation: 'write', reason: 'write_failed', path: configPath, systemCode: (error as NodeJS.ErrnoException).code });
+    } finally { if (locked) rmdirSync(lock); }
 }
 
 /** 将路径中的首段 `~` 展开为当前用户家目录 */
@@ -76,15 +132,22 @@ export function __resetConfigStoreForTests(): void {
 
 /** 读取完整配置数据，读取失败时抛出 E1005 */
 export function getConfigData(): ConfigData {
+    let data: unknown;
     try {
-        const s = getStore();
-        return {
-            currentProfile: s.get('currentProfile') as string | undefined,
-            profiles: s.get('profiles') as Profile[] | undefined,
-        };
-    } catch {
-        throw new ZentaoError('E1005', { path: configPath });
+        data = getStore().all;
+    } catch (error) {
+        const systemCode = (error as NodeJS.ErrnoException | undefined)?.code;
+        throw new ZentaoError('E1005', { path: configPath }, {
+            operation: 'read', reason: error instanceof SyntaxError ? 'invalid_json' : 'unreadable', path: configPath,
+            ...(systemCode ? { systemCode } : {}),
+        });
     }
+    if (!configSchema.safeParse(data).success) {
+        throw new ZentaoError('E1005', { path: configPath }, {
+            operation: 'read', reason: 'invalid_structure', path: configPath,
+        });
+    }
+    return data as ConfigData;
 }
 
 /** 生成 Profile 唯一标识，格式为 account@server */
@@ -92,9 +155,13 @@ export function profileKey(account: string, server: string): string {
     return `${account}@${server}`;
 }
 
+/** 规范化服务地址，避免尾斜杠造成同一 Profile 的重复记录 */
+export function normalizeServerUrl(server: string): string {
+    return server.replace(/\/+$/, '');
+}
+
 /** 获取当前激活的用户 Profile，未登录时返回 undefined */
-export function getCurrentProfile(): Profile | undefined {
-    const data = getConfigData();
+export function getCurrentProfile(data = getConfigData()): Profile | undefined {
     if (!data.currentProfile || !data.profiles?.length) return undefined;
     return data.profiles.find(
         (p) => profileKey(p.account, p.server) === data.currentProfile,
@@ -104,8 +171,9 @@ export function getCurrentProfile(): Profile | undefined {
 /** 根据账号和服务地址精确查找 Profile */
 export function getProfile(account: string, server: string): Profile | undefined {
     const data = getConfigData();
+    const normalizedServer = normalizeServerUrl(server);
     return data.profiles?.find(
-        (p) => p.account === account && p.server === server,
+        (p) => p.account === account && normalizeServerUrl(p.server) === normalizedServer,
     );
 }
 
@@ -113,57 +181,49 @@ export function getProfile(account: string, server: string): Profile | undefined
  * 通过多种匹配方式查找 Profile。
  * 支持三种 key 格式：完整 key (account@server)、仅账号名、账号@主机名。
  */
-export function findProfileByKey(key: string): Profile | undefined {
-    const data = getConfigData();
-    return data.profiles?.find(
-        (p) => profileKey(p.account, p.server) === key
-            || p.account === key
-            || `${p.account}@${new URL(p.server).hostname}` === key,
-    );
+export function findProfileByKey(key: string, data = getConfigData()): Profile | undefined {
+    const profiles = data.profiles ?? [];
+    const exact = profiles.find(p => profileKey(p.account, p.server) === key);
+    if (exact) return exact;
+    const matches = profiles.filter(p => p.account === key || `${p.account}@${new URL(p.server).hostname}` === key);
+    if (matches.length > 1) throw new ZentaoError('E2009', { option: 'profile', reason: '账号简写不唯一，请指定完整 key' }, { candidates: matches.map(p => profileKey(p.account, p.server)) });
+    return matches[0];
 }
 
-/** 保存或更新 Profile（按 account+server 去重），并将其设为当前 Profile */
+/** Save credentials while preserving the latest preferences and default identity. */
 export function saveProfile(profile: Profile): void {
-    const s = getStore();
-    const profiles = (s.get('profiles') as Profile[] | undefined) ?? [];
-    const idx = profiles.findIndex(
-        (p) => p.account === profile.account && p.server === profile.server,
-    );
-    if (idx >= 0) {
-        profiles[idx] = profile;
-    } else {
-        profiles.push(profile);
-    }
-    s.set('profiles', profiles);
-    s.set('currentProfile', profileKey(profile.account, profile.server));
-    enforcePermissions();
+    transaction(data => {
+        const server = normalizeServerUrl(profile.server);
+        const matches = (p: Profile) => p.account === profile.account && normalizeServerUrl(p.server) === server;
+        const existing = data.profiles?.find(matches);
+        const saved = { ...existing, ...profile, server,
+            config: existing?.config ?? profile.config,
+            user: existing?.user || profile.user ? { ...existing?.user, ...profile.user } : undefined,
+            serverConfig: profile.serverConfig ?? existing?.serverConfig };
+        const profiles = data.profiles ?? [];
+        const first = profiles.findIndex(matches);
+        data.profiles = profiles.filter(p => !matches(p));
+        data.profiles.splice(first < 0 ? data.profiles.length : first, 0, saved);
+    });
 }
 
-/** 按 profileKey 删除 Profile。若删除的是当前 Profile，则自动切换到第一个 */
-export function removeProfile(key: string): boolean {
-    const s = getStore();
-    const profiles = (s.get('profiles') as Profile[] | undefined) ?? [];
-    const idx = profiles.findIndex(
-        (p) => profileKey(p.account, p.server) === key,
-    );
-    if (idx < 0) return false;
-    profiles.splice(idx, 1);
-    s.set('profiles', profiles);
-    const current = s.get('currentProfile') as string | undefined;
-    if (current === key) {
-        s.set('currentProfile', profiles.length > 0 ? profileKey(profiles[0].account, profiles[0].server) : undefined);
-    }
-    enforcePermissions();
-    return true;
+/** Removing the default clears it; only profile use selects an identity. */
+export function removeProfile(key: string, expectedToken?: string): boolean {
+    return transaction(data => {
+        const previous = data.profiles ?? [];
+        data.profiles = previous.filter(p => profileKey(p.account, p.server) !== key || (expectedToken !== undefined && p.token !== expectedToken));
+        if (data.currentProfile === key && !data.profiles.some(p => profileKey(p.account, p.server) === key)) data.currentProfile = undefined;
+        return data.profiles.length !== previous.length;
+    });
 }
 
-/** 切换当前 Profile，key 支持 findProfileByKey 的多种格式 */
-export function setCurrentProfile(key: string): boolean {
-    const profile = findProfileByKey(key);
-    if (!profile) return false;
-    const s = getStore();
-    s.set('currentProfile', profileKey(profile.account, profile.server));
-    return true;
+export function setCurrentProfile(key: string): Profile | undefined {
+    return transaction(data => {
+        const profile = findProfileByKey(key, data);
+        if (!profile) return undefined;
+        data.currentProfile = profileKey(profile.account, profile.server);
+        return profile;
+    });
 }
 
 /** 获取所有已保存的 Profile */
@@ -178,16 +238,22 @@ export function getProfileConfig(profile: Profile): Required<UserConfig> {
 }
 
 /** 设置 Profile 中的单个配置项，并持久化 */
-export function setProfileConfig(profile: Profile, key: string, value: unknown): void {
-    if (!profile.config) profile.config = {};
-    (profile.config as Record<string, unknown>)[key] = value;
-    saveProfile(profile);
+export function setProfileConfig(profile: Profile, key: keyof UserConfig, value: unknown): void {
+    transaction(data => {
+        const current = data.profiles?.find(p => p.account === profile.account && p.server === profile.server);
+        if (!current) throw new ZentaoError('E1007');
+        current.config ??= {};
+        if (value === undefined) delete (current.config as Record<string, unknown>)[key];
+        else (current.config as Record<string, unknown>)[key] = value;
+    });
 }
 
-/** 批量更新 Profile 字段并持久化 */
 export function updateProfile(profile: Profile, updates: Partial<Profile>): void {
-    Object.assign(profile, updates);
-    saveProfile(profile);
+    transaction(data => {
+        const current = data.profiles?.find(p => p.account === profile.account && p.server === profile.server);
+        if (!current) throw new ZentaoError('E1007');
+        Object.assign(current, updates);
+    });
 }
 
 /** 返回配置文件的绝对路径（若通过 setConfigPath 覆盖，则返回覆盖后的路径） */
@@ -197,13 +263,13 @@ export function getConfigPath(): string {
 
 /**
  * 构建或更新 Profile。
- * 若传入 `oldProfile`，会合并 `workspaces`、`config` 等已有字段，并合并 `user` 信息。
+ * 若传入 `oldProfile`，会保留已有配置并合并 `user` 信息。
  */
 export function buildProfile(server: string, account: string, token: string, serverConfig?: ServerConfig, user?: Record<string, unknown>, oldProfile?: Profile): Profile {
     const now = new Date().toISOString();
     return {
         ...oldProfile,
-        server: server.replace(/\/+$/, ''),
+        server: normalizeServerUrl(server),
         account,
         token,
         user: oldProfile ? {
@@ -212,23 +278,6 @@ export function buildProfile(server: string, account: string, token: string, ser
         } : user,
         loginTime: now,
         lastUsedTime: now,
-        serverConfig: oldProfile?.serverConfig ?? serverConfig,
+        serverConfig: serverConfig ?? oldProfile?.serverConfig,
     };
-}
-
-/** 获取版本更新检查数据 */
-export function getUpdateCheckData(): UpdateCheckData | undefined {
-    try {
-        const s = getStore();
-        return s.get('updateCheck') as UpdateCheckData | undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-/** 设置版本更新检查数据 */
-export function setUpdateCheckData(data: UpdateCheckData): void {
-    const s = getStore();
-    s.set('updateCheck', data);
-    enforcePermissions();
 }

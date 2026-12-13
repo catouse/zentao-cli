@@ -1,280 +1,105 @@
 ---
 name: zentao-cli
-description: 通过 zentao 命令行工具查询和操作禅道（ZenTao）数据，覆盖项目集、产品、项目、执行、需求、Bug、任务、测试用例、测试单、产品计划、版本、发布、反馈、工单、应用、用户、附件等模块的增删改查及状态流转。当用户提到禅道、zentao、查询项目进展、获取 Bug 列表、创建任务、更新需求状态等项目管理操作时使用本技能。
+display_name: 禅道CLI
+display_name_en: ZenTao CLI
+description: 使用 ZenTao CLI 查询和维护禅道中的产品、项目、需求、任务与 Bug，执行状态流转并汇总进展。当用户要求操作禅道数据、查询禅道中的个人待办，或安装、配置和排查 zentao-cli 问题时使用。
+description_zh: 由禅道官方（https://www.zentao.net/）提供的 ZenTao CLI，可查询与维护禅道中的产品、项目、需求、任务和 Bug，支持执行状态流转并汇总进展。适用于操作禅道数据、查询个人待办，以及安装、配置和排查 zentao-cli 问题等场景。
+description_en: Official ZenTao CLI from ZenTao (https://www.zentao.net/). Query and maintain products, projects, requirements, tasks, and bugs in ZenTao; perform status transitions and summarize progress. For operating on ZenTao data, querying personal to-dos, and installing, configuring, or troubleshooting zentao-cli issues.
 license: MIT
+version: 0.5.3
+author: 禅道软件
+maintainer: Sun Hao <sunhao@chandao.com>
 metadata:
-  author: Sun Hao <sunhao@chandao.com>
   repository: https://github.com/easysoft/zentao-cli.git
   keywords: [zentao, 禅道, cli, project-management]
-  version: 0.1.7
+  version: 0.5.3
 ---
 
 # 禅道 CLI
 
-通过 `zentao` 命令行工具查询和操作禅道数据。CLI 自动处理认证，支持分页、数据过滤和排序。
+先执行 `zentao --version` 和 `zentao help`。已选定站点时，帮助按禅道版本列出支持的模块和动作。没有站点时，可以离线查看完整命令树。
 
-## 前置准备
+## 身份与授权
 
-### 安装
+优先复用已有凭据，不读取或打印密码、Token、凭据文件或环境变量值。用户已明确站点、对象和操作时直接执行；只要求查询或分析时不写入。
 
 ```bash
-npm install -g zentao-cli
-# 或 bun install -g zentao-cli
-# 或 pnpm install -g zentao-cli
-# 或免安装运行：npx zentao-cli
+zentao auth status --format=json
+zentao auth status --verify --format=json
+zentao my profile --format=json
+zentao profile list --format=json
+zentao profile use 'admin@https://zentao.example.com'
 ```
 
-如果用户没有安装，引导用户进行全局安装使用，如果系统存在 bun 或 pnpm 则优先使用 bun 或 pnpm 进行全局安装。
+`auth status` 离线返回凭据来源、站点、配置的账号、凭据类型及 `verified=false`。加上 `--verify` 会在线核验该账号。认证优先级为显式 `--profile` → 完整环境凭据 → 默认 Profile。环境凭据缺一部分会直接报错，不会静默访问其他站点。简写账号有歧义时使用返回的完整 key。
 
-### 认证
+`zentao my --help` 列出 `profile` 时，可用 `my profile` 查询当前 Token 所属用户的姓名、部门和角色。CLI 缺少该动作或站点报 E2010 时，若只需确认账号，用 `auth status --verify`。通过 MCP 查询账号和站点用 `zentao_profile`。若 `zentao_my` 提供 `profile` 动作，可用它读取昵称、头像等基础资料。
 
-首次执行任意 `zentao` 命令会自动提示登录。也可显式登录：
+缺少凭据时，Agent 可发起 `zentao auth login --web` 并保持进程运行，让用户在本机浏览器完成验证；不要在对话中收集密码。`--no-input` 明确禁止所有交互，包括浏览器。终端交互使用 `zentao auth login --no-browser`。远程运行时链接属于 CLI 执行端。
 
-```bash
-zentao login -s https://zentao.example.com -u admin -p 123456
-```
+登录默认只保存凭据，不改变默认账号；随后使用 `profile use`，或业务命令显式 `--profile`。明确需要登录后选中账号时使用 `auth login --select`；由宿主打开浏览器链接时使用 `auth login --web --no-open`。自动化环境提供 ZENTAO_URL + ZENTAO_ACCOUNT + ZENTAO_TOKEN 或 ZENTAO_PASSWORD。同源凭据默认优先使用 Token，可加 `--prefer-password` 用非空密码获取新 Token。完整环境凭据不读取本地 Profile；只有明确要求保存环境登录时使用 `auth login --use-env`。
 
-环境变量（优先级低于命令行参数）：
+`auth status --verify` 使用已保存 Token 时只查询一次当前用户会话；失败不修改本地凭据。`auth logout --revoke` 撤销并核实远端会话后才删除本地记录；失败时保留记录供重试。`--all` 清理当前配置文件的全部账号，空配置也成功，不影响其他配置文件。
 
-| 变量 | 说明 |
-|------|------|
-| `ZENTAO_URL` | 禅道服务地址 |
-| `ZENTAO_ACCOUNT` | 用户账号 |
-| `ZENTAO_PASSWORD` | 密码 |
-| `ZENTAO_TOKEN` | 直接指定 Token（有此变量可省略密码） |
+配置路径：--config → ZENTAO_CONFIG_FILE → 绝对路径 XDG_CONFIG_HOME/zentao/zentao.json → ~/.config/zentao/zentao.json。遵守用户选定路径，普通查询不会写回配置。
 
-登录成功后凭证缓存在 `~/.config/zentao/zentao.json`，后续无需重复登录。
-
-### 凭证安全
-
-- 用户尚未登录时，不要在对话里收集账号密码。让用户直接在终端执行 `zentao login`，或执行任意 `zentao` 命令触发首次自动登录提示，由用户自行输入凭证。
-- 严禁读取本地凭证：`ZENTAO_PASSWORD` / `ZENTAO_TOKEN` 环境变量、`~/.config/zentao/zentao.json` 配置文件。所有禅道数据均通过 `zentao` 命令获取，凭证由 CLI 内部处理。
-
-## 命令格式
-
-使用简写方式（推荐）：
-
-| 操作 | 命令 |
-|------|------|
-| 列表 | `zentao <module>` |
-| 详情 | `zentao <module> <id>` |
-| 属性定义 | `zentao <module> props` |
-| 创建 | `zentao <module> create --field=value` |
-| 更新 | `zentao <module> update <id> --field=value` |
-| 删除 | `zentao <module> delete <id>` |
-| 动作 | `zentao <module> <action> <id>` |
-| 帮助 | `zentao <module> --help` / `zentao <module> <action> --help` |
-
-也支持 `--data='JSON'` 传入 JSON 数据。
-
-## 模块与操作速查
-
-| 模块名 | 中文 | 支持的操作 |
-|--------|------|-----------|
-| program | 项目集 | CRUD |
-| product | 产品 | CRUD |
-| project | 项目 | 列表 + CUD（无详情接口） |
-| execution | 执行/迭代 | CRUD |
-| story | 需求 | CRUD + activate / change / close |
-| epic | 业务需求 | CRUD + activate / change / close |
-| requirement | 用户需求 | CRUD + activate / change / close |
-| bug | Bug | CRUD + activate / close / resolve |
-| task | 任务 | CRUD + activate / close / finish / start |
-| testcase | 测试用例 | CRUD |
-| testtask | 测试单 | CUD（按产品/项目/执行查列表） |
-| productplan | 产品计划 | CRUD（按产品查列表） |
-| build | 版本 | CUD（按项目/执行查列表） |
-| release | 发布 | CUD（按产品查列表） |
-| feedback | 反馈 | CRUD + activate / close |
-| ticket | 工单 | CRUD + activate / close |
-| system | 应用 | CU（按产品查列表） |
-| user | 用户 | CRUD |
-| file | 附件 | 编辑名称 + 删除 |
-
-> CRUD = 列表 + 详情 + 创建 + 更新 + 删除；CUD = 创建 + 更新 + 删除。“按范围查列表”表示列表命令必须携带所属范围。
-
-### 列表范围参数
-
-部分模块的列表需要指定所属范围：
+## 发现命令
 
 ```bash
-zentao story --product=1                # 产品 #1 的需求
-zentao bug --product=1                  # 产品 #1 的 Bug
-zentao task --executionID=1             # 执行 #1 的任务
-zentao execution --status=all --filter='project=5'  # 项目 #5 的执行（当前页客户端过滤）
-zentao build --project=5                # 项目 #5 的版本
-zentao testtask --product=1             # 产品 #1 的测试单
-zentao release --productID=1            # 产品 #1 的发布
-zentao productplan --productID=1        # 产品 #1 的计划
-zentao feedback --productID=1           # 产品 #1 的反馈
-zentao ticket --productID=1             # 产品 #1 的工单
-zentao system --productID=1             # 产品 #1 的应用
-```
-
-## AI 使用策略
-
-### 输出格式
-
-- 展示给用户：不加 `--format` 参数，默认输出 Markdown 表格（列表）或列表（单个对象）
-- 需要程序化处理：加 `--format=json`，返回结构化 JSON
-
-### 交互确认
-
-AI 场景下执行删除操作时加 `--yes` 跳过确认提示：
-
-```bash
-zentao bug delete 1 --yes
-```
-
-### 不知道 ID 时
-
-先查列表获取 ID，再操作具体对象：
-
-```bash
-zentao product --pick=id,name           # 查看产品列表
-zentao bug --product=1 --pick=id,title  # 查看 Bug 列表
-zentao bug 42                           # 查看具体 Bug
-```
-
-### 不确定字段时
-
-查询返回对象可能包含哪些字段时用 `props`；查看创建、更新或状态流转能传哪些参数时，以该操作的 `--help` 为准。`props` 不是写入参数清单。
-
-```bash
-zentao bug props --format=json
+zentao help bug create --format=json
 zentao bug create --help
+zentao bug props --format=json
+zentao product list --fields id,name
+zentao bug list --product 1 --fields id,title,status
+zentao task list --execution-id 1
+zentao my tasks
+zentao execution project-executions --project-id 5
+zentao doc my-docs --space-id 1 --lib-id 2
 ```
 
-### 写操作前确认
+命令格式为 `zentao <resource> <action> [target]`，无动作只显示帮助。动作和参数采用 kebab-case；JSON 请求体保留 SDK 字段名。字段类型、路径参数、必填项、约束、autoFill、分页能力、版本门槛以机器帮助为准。props 只是返回对象字段，不能当成写入清单。
 
-执行创建、更新、删除等写操作前，先向用户确认操作内容。用户明确要求不确认时可跳过。
+业务字段同时支持空格与等号赋值。简单数组重复选项，复杂数组使用 JSON；所有未知字段、冲突输入和非法值会在认证前报错。多个路径参数分别提供，位置参数只代表帮助中声明的第一个目标。
 
-### 更新操作自动补全
+## 通过链接读取或下载附件
 
-执行 `update` 时，CLI 会先 GET 当前对象，把用户未显式传入的字段用现值填充后再 PUT，避免禅道 PUT 覆盖未提交字段导致清空。因此只需传想改的字段即可，无需手动先查再传完整参数。
-
-## 数据处理
-
-### 摘取字段
+把禅道图片地址或附件下载链接直接传给 `zentao file read`。相对链接按当前站点解析，完整链接须匹配所选站点的协议、主机、端口和安装目录。用 `--format=json` 读取时，`data` 是 Base64 编码的文件内容。用 `--output` 下载时，CLI 将原文件保存到指定路径。
 
 ```bash
-zentao product --pick=id,name,status
+zentao file read '/file-read-298.png' --format=json
+zentao file read '/index.php?module=file&method=read&fileID=298' --output ./截图.png
+zentao file read 'https://zentao.example.com/zentao/file-download-312.html' --output ./需求说明.pdf
 ```
 
-### 过滤
+## 工时单位
 
-```bash
-zentao bug --product=1 --filter='status=active'
-zentao bug --product=1 --filter='severity<=2,pri<=2'    # AND
-zentao bug --product=1 --filter='status=active' --filter='status=resolved'  # OR
-```
+禅道 API 以小时读写所有工时，包括任务的预计、消耗和剩余工时。用户按天报工时时，先在目标站点执行 `zentao setting work-hours --format=json`。返回的 `dailyWorkHours` 是每天可用的小时数，`effortUnit` 只决定前端默认显示单位（`day` 为天，`hour` 为小时）。
 
-支持的运算符：`=` 等于（推荐）、`:` 等于（兼容）、`!=` 不等于、`>` `<` `>=` `<=`、`~` 包含、`!~` 不包含。
+将天数乘以 `dailyWorkHours`，再用换算后的小时数调用写入 API。例如，若 `dailyWorkHours` 为 7.5，用户要求把任务 42 的预计工时改为 2 天，就执行 `zentao task update 42 --estimate 15`。若查询未返回每日可用工时，先向用户确认每天的小时数。用户明确给出小时数时直接使用原值。
 
-### 模糊搜索
+## 执行与核实
 
-```bash
-zentao bug --product=1 --search=登录 --search-fields=title,steps
-zentao bug --product=1 --search=登录,失败 --search=注册,超时  # 组内 AND，组间 OR
-```
+Agent 发起 API 操作时，通过全局 `--assistant` 标注自身，例如 `zentao --assistant 'AI <codex 0.164.0, model: gpt-6.1-sol>' product list`。名称、版本和模型须使用当前已确认的信息；示例不能照抄，未知版本或模型省略，例如 `AI <codex>`。MCP 工具使用同义的顶层 `assistant` 字符串参数。用户要求关闭标记时传空字符串，不自行恢复；不要为添加标记修改用户的持久配置。标记须符合 HTTP 请求头字符限制，不能使用中文或换行。
 
-### 排序
+机器处理显式 `--format=json --no-input`；结果是 `{ok,data,meta}`，失败在 stderr 返回 `{ok:false,error}`。不要把退出码 0、HTTP 200 或 raw 当成已完成写入的唯一证据。创建、更新和流转后按返回 ID 再查详情或所属列表，核对关键字段。
 
-```bash
-zentao bug --product=1 --sort=pri:asc,severity:asc
-```
+分页默认一页；全量任务用支持的 `--all`，通过 meta.total/returned/hasMore/truncated 判断范围。服务器总数是本地处理前的数量。见 [数据与输出](references/data-output.md)。
 
-### 分页
+写操作按用户授权执行，必要字段不足时只补问影响操作的信息。批量对象用 `--ids`，删除必须显式 `--yes`；部分失败分开报告成功、失败和跳过项，不能整体盲目重试。超时写入先查询是否生效。见 [写入规则](references/writes.md)。
 
-```bash
-zentao bug --product=1 --page=1 --recPerPage=50
-zentao bug --product=1 --limit=10       # 只取当前返回页的前 10 条
-```
+创建产品时，部分站点要求填写 `workflowGroup`。SDK 0.9.6 起支持此字段，工具版本不明时先核对创建帮助。已有本站选定的产品流程 ID 时直接使用，已知本站无需流程且用户未指定时可省略。其他情况在首次提交前查询 `workflowgroup/productOptions`。[产品流程选择与传参](references/writes.md#创建产品时选择流程)
 
-CLI 不会自动翻页。仅当该列表操作的 `--help` 显示 `--page` / `--recPerPage` 时才可使用这两个参数；部分列表接口不支持服务端分页参数。需要全量数据且返回了 pager 时，重复调整 `--page`，直到已读取条数覆盖总数。`--limit` 只在当前返回页上截取。
-
-## 常用操作示例
-
-### 查看进行中的项目和执行
-
-```bash
-zentao project --browseType=doing --pick=id,name,status
-zentao execution --status=all --filter='project=5' --pick=id,name,status
-```
-
-### 创建需求并关联计划
-
-```bash
-zentao story create --productID=1 --title="需求标题" --assignedTo=admin --pri=3
-zentao story update 11 --title="需求标题" --plan=1
-```
-
-### 创建并解决 Bug
-
-```bash
-zentao bug create --productID=1 --title="Bug标题" --severity=2 --pri=2 --type=codeerror --openedBuild=trunk
-zentao bug resolve 42 --resolution=fixed
-```
-
-### 创建、启动并完成任务
-
-```bash
-zentao task create --executionID=1 --name="任务名" --type=devel --assignedTo=admin --estimate=4
-zentao task start 100 --realStarted="<YYYY-MM-DD HH:mm:ss>"
-zentao task finish 100 --currentConsumed=4 --realStarted="<YYYY-MM-DD HH:mm:ss>" --finishedDate="<YYYY-MM-DD HH:mm:ss>"
-```
-
-### 查看帮助
-
-```bash
-zentao bug --help          # 查看 Bug 模块的参数和操作
-zentao story update --help # 查看需求更新操作的参数和操作
-zentao help                # 查看所有命令
-```
-
-## 意图识别
-
-| 用户意图 | CLI 命令 |
-|---------|---------|
-| 所有产品/项目/项目集 | `zentao product` / `zentao project --browseType=all` / `zentao program`，全量结果按 pager 逐页读取 |
-| 进行中的项目 | `zentao project --browseType=doing` |
-| 某产品的 Bug | `zentao bug --product=<id>` |
-| 某执行的任务 | `zentao task --executionID=<id>` |
-| 创建/新增 Bug | `zentao bug create ...` |
-| 解决 Bug | `zentao bug resolve <id> --resolution=<解决方案>` |
-| 关闭 Bug | `zentao bug close <id>` |
-| 激活 Bug | `zentao bug activate <id>` |
-| 创建需求 | `zentao story create ...` |
-| 变更需求 | `zentao story change <id> --reviewer=<审评账号>` |
-| 关闭需求 | `zentao story close <id> --closedReason=<关闭原因>` |
-| 激活需求 | `zentao story activate <id>` |
-| 业务需求 | `zentao epic ...`，操作参数以 `zentao epic <action> --help` 为准 |
-| 用户需求 | `zentao requirement ...`，操作参数以 `zentao requirement <action> --help` 为准 |
-| 创建/启动/完成/关闭任务 | `zentao task create/start/finish/close ...` |
-| 测试用例 | `zentao testcase ...` |
-| 测试单 | `zentao testtask ...` |
-| 产品计划 | `zentao productplan ...` |
-| 版本/Build | `zentao build ...` |
-| 发布 | `zentao release ...` |
-| 反馈 | `zentao feedback ...` |
-| 工单 | `zentao ticket ...` |
-| 用户列表 | `zentao user` |
-| 当前用户信息 | `zentao profile` |
+安装技能使用 `zentao skill install codex`；导出使用 `zentao skill export ./exported-skills`。MCP 安装为 `zentao mcp install codex`，服务为 `zentao mcp serve`。
 
 ## 错误处理
 
-| 错误码 | 含义 | 处理方式 |
-|--------|------|---------|
-| E1001 | 未登录/凭证缺失 | 执行 `zentao login` |
-| E1004 | Token 失效 | 执行 `zentao login` 重新登录 |
-| E2001 | 模块不存在 | 执行 `zentao help` 查看可用模块 |
-| E2002 | 对象不存在 | 检查 ID 是否正确 |
-| E2003 | 缺少必要参数 | 执行 `zentao <module> --help` 或 `zentao <module> <action> --help` 查看操作参数 |
-| E2006 | 无权限 | 提示用户检查权限 |
-| E5001 | 请求超时 | 检查网络或禅道服务状态 |
+- E1001：完整环境凭据不足，不回退其他站点；E1006：没有可用默认凭据。
+- E1003/E1004：登录失败或 Token 失效；按用户选定的来源重新认证。
+- 登录报 E1013 时，核对指定账号与 Token 所属账号，使用匹配的凭据。
+- E1005/E1011：配置读取或写入失败；保留错误 details，不覆盖损坏文件，不重复登录。
+- E2003/E2004/E2007/E2009：先查动作帮助，修正必填、类型、JSON 或冲突输入。
+- E2002/E2006/E2008：核对具体 URL、权限及服务器响应，不直接认定记录已删除。
+- E2010：当前服务器版本不支持动作；只能选择语义等价且范围明确的能力，不绕过版本检查。
+- E1002/E5001/E5002：网络、超时或证书问题；写入结果不明时先回查。
 
-## 注意事项
-
-- 不确定模块参数时，先执行 `zentao <module> --help` 查看帮助，不确定操作参数时，先执行 `zentao <module> <action> --help` 查看帮助
-- `browseType` 常用值：`all`（全部）、`doing`（进行中）、`closed`（已关闭）
-- 多账号切换：`zentao profile` 查看和切换账号
+退出码 0=成功，1=执行失败，2=用法错误，130=取消。取消不能回滚已经生效的写入。

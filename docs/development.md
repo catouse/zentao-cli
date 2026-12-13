@@ -7,7 +7,6 @@
 * 使用 Bun + TypeScript 开发，构建为 Node.js 兼容产物，通过 npm 发布，用户无需安装 Bun
 * 用户配置存储：[configstore](https://github.com/sindresorhus/configstore)
 * 终端开发辅助库：[commander.js](https://github.com/tj/commander.js)
-* 对象嵌套属性访问：[dot-prop](https://github.com/sindresorhus/dot-prop)
 * HTML 转 Markdown：[turndown](https://github.com/mixmark-io/turndown)
 * [Node.js CLI 应用程序最佳实践](https://github.com/lirantal/nodejs-cli-apps-best-practices/blob/main/README_zh-Hans.md)
 
@@ -39,7 +38,7 @@ zentao-cli/
 bun test
 
 # 运行指定测试文件
-bun test tests/zentao.test.ts
+bun test tests/module-handler.test.ts
 ```
 
 ## 构建
@@ -59,9 +58,23 @@ bun run build:sf -- --targets=linux-x64,darwin-arm64 --outdir ./artifacts
 
 # 单目标构建时指定完整输出文件
 bun run build:sf -- --targets=linux-x64 --outfile ./release/zentao
+
+# 生成 WorkBuddy 的禅道MCP 连接器资源包
+bun run build:workbuddy
 ```
 
+WorkBuddy 用户可查看[接入说明](use-zentao-in-agents.md#workbuddy)。原生凭证表单、本地预览与发布前校验见[连接器说明](../connectors/workbuddy/README.md)。
+
 ## 更多技术文档
+
+完整的用户命令参考提供 [Markdown 版本](./command-reference.md) 和 [可搜索的 HTML 版本](./command-reference.html)。HTML 是单文件页面，可直接用浏览器打开，无需启动服务。更新命令或升级 `zentao-api` 后，运行以下命令同时同步两种格式，并检查文档是否过期：
+
+```bash
+bun run scripts/generate-command-reference.ts
+bun run scripts/generate-command-reference.ts --check
+```
+
+用法与场景示例维护在 `docs/command-guide.md`；生成标记之后的内容来自共享命令契约与实际 Commander 命令树。HTML 页面模板位于 `scripts/command-reference.template.html`，与 Markdown 共用同一份正文。生成过程只读取离线帮助，不访问禅道服务。
 
 * [技术方案与实现细节](./implementation.md) - 详解内部接口调用规则、验证机制与持久化配置
 * [常见错误排查与参考手册](./errors.md) - 使用命令遇到错误（格式：Exxxx）时进行查阅

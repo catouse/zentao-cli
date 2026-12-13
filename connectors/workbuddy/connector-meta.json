@@ -1,0 +1,25 @@
+{
+  "name": "禅道MCP",
+  "name_zh": "禅道MCP",
+  "name_en": "ZenTao MCP",
+  "description": "通过自然语言查询和维护禅道中的产品、项目、需求、任务与 Bug，汇总个人待办和团队进展，支持账号密码或 Token 连接。",
+  "description_zh": "由禅道官方（https://www.zentao.net/）提供的 MCP 连接器，可查询与维护产品、项目、需求、任务和 Bug，执行状态流转并汇总进展。填写禅道地址、账号及密码或 Token 即可连接。",
+  "description_en": "Official ZenTao MCP connector (https://www.zentao.net/). Query and maintain products, projects, requirements, tasks, and bugs, perform status transitions, and summarize progress. Connect with your ZenTao URL, account, and password or Token.",
+  "source": "zentao-mcp",
+  "type": "mcp",
+  "auth_mode": "token",
+  "version": "0.5.1",
+  "minWorkbuddyVersion": "5.0.0",
+  "examples_zh": [
+    "查看分配给我的任务和 Bug，按优先级整理待办。",
+    "汇总指定项目的执行进展和未完成任务。",
+    "在指定产品中创建一条需求，并核实保存结果。",
+    "将指定 Bug 标记为已解决，并填写实际解决方案。"
+  ],
+  "examples_en": [
+    "List my assigned tasks and bugs, ordered by priority.",
+    "Summarize execution progress and unfinished tasks for a project.",
+    "Create a requirement in a specified product and verify the saved result.",
+    "Resolve a specified bug with the actual resolution."
+  ]
+}

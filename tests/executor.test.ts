@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ZentaoClient } from '../src/api/index';
 import { DEFAULT_CONFIG } from '../src/config/defaults';
-import { getModule } from '../src/modules';
+import { getModule } from '../src/modules/helper.js';
 import { executeModuleCommand } from '../src/modules/executor';
 
 interface CapturedRequest {
@@ -9,9 +12,10 @@ interface CapturedRequest {
     options: { method?: string; query?: unknown; body?: unknown };
 }
 
-function mockClient(handler: (req: CapturedRequest) => unknown) {
+function mockClient(handler: (req: CapturedRequest) => unknown, version = '22.5') {
     const requests: CapturedRequest[] = [];
     const client = {
+        getZentaoConfig: async () => ({ version }),
         async request(path: string, options: CapturedRequest['options']) {
             const captured = { path, options };
             requests.push(captured);
@@ -22,6 +26,92 @@ function mockClient(handler: (req: CapturedRequest) => unknown) {
 }
 
 describe('module executor (zentao-api request pipeline)', () => {
+    test.each(['22.0', 'biz13.0', 'max8.0', 'ipd5.0'])('keeps existing APIs available on %s and blocks newer APIs before HTTP', async (version) => {
+        const { client, requests } = mockClient(() => ({ status: 'success', products: [] }), version);
+        await executeModuleCommand(client, getModule('product')!, 'list', {}, {}, DEFAULT_CONFIG);
+        expect(requests).toHaveLength(1);
+        requests.length = 0;
+
+        for (const format of ['json', 'raw'] as const) {
+            await expect(executeModuleCommand(
+                client, getModule('doc')!, 'updateLib', { libID: 2 }, { format }, DEFAULT_CONFIG,
+            )).rejects.toMatchObject({
+                code: '2010',
+                message: expect.stringContaining('最低版本要求'),
+                details: { action: 'doc/updateLib', version, minVersion: ['22.5', 'biz13.5', 'max8.5', 'ipd5.5'] },
+            });
+        }
+        expect(requests).toHaveLength(0);
+    });
+
+    test.each(['22.5', 'biz13.5', 'max8.5', 'ipd5.5'])('executes a new list action without an object ID on %s', async (version) => {
+        const { client, requests } = mockClient(() => ({ grades: [{ grade: 1, name: '一级' }] }), version);
+        const result = await executeModuleCommand(client, getModule('story')!, 'getGrades', {}, {}, DEFAULT_CONFIG);
+        expect(requests[0].path).toBe('/storygrades');
+        expect(result.data).toEqual([{ grade: 1, name: '一级' }]);
+        expect(result.isList).toBe(true);
+    });
+
+    test('routes a new scoped list and processes its pager and fields', async () => {
+        const { client, requests } = mockClient(() => ({
+            executions: [{ id: 3, name: '迭代', status: 'doing' }],
+            pager: { pageID: 2, recPerPage: 10, recTotal: 11 },
+        }));
+        const result = await executeModuleCommand(client, getModule('execution')!, 'projectExecutions', { projectID: 5, browseType: 'all' }, {
+            page: '2', recPerPage: '10', pick: 'id,name',
+        }, DEFAULT_CONFIG);
+        expect(requests[0]).toMatchObject({ path: '/projects/5/executions', options: { query: { browseType: 'all', pageID: 2 } } });
+        expect(result.data).toEqual([{ id: 3, name: '迭代' }]);
+        expect(result.pager).toEqual({ pageID: 2, recPerPage: 10, recTotal: 11 });
+    });
+
+    test.each([null, 'plain text', ['first', 'second']])('preserves non-object raw responses: %j', async (raw) => {
+        const { client } = mockClient(() => raw);
+        const result = await executeModuleCommand(client, getModule('product')!, 'list', {}, { format: 'raw' }, DEFAULT_CONFIG);
+        expect(result.data).toEqual(raw);
+    });
+
+    test.each([
+        ['binary', new Uint8Array([0, 255, 128, 13, 10]).buffer, 'AP+ADQo='],
+        ['empty binary', new ArrayBuffer(0), ''],
+        ['numeric Base64 text', '1234', '1234'],
+        ['empty Base64 text', '', ''],
+    ] as const)('file/read preserves %s in JSON and raw modes', async (_label, payload, expectedText) => {
+        const { client, requests } = mockClient(() => payload, '23.0');
+        const isText = typeof payload === 'string';
+        const params = isText ? { fileID: 42, stream: 1 } : { fileID: 42 };
+        for (const format of ['json', 'raw'] as const) {
+            const result = await executeModuleCommand(client, getModule('file')!, 'read', params, { format }, DEFAULT_CONFIG);
+            expect(result.data).toBe(format === 'raw' ? payload : expectedText);
+        }
+        expect(requests).toHaveLength(2);
+        for (const req of requests) {
+            expect(req).toMatchObject({
+                path: '/files/42/read',
+                options: { query: { stream: isText ? 1 : 0 }, responseType: isText ? 'text' : 'arrayBuffer' },
+            });
+        }
+    });
+
+    test('uploads explicit local file paths through the SDK multipart pipeline', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'zentao-cli-upload-'));
+        const file = join(dir, 'attachment.txt');
+        writeFileSync(file, 'attachment content');
+        const { client, requests } = mockClient(() => ({ status: 'success', id: 8 }));
+        try {
+            await executeModuleCommand(client, getModule('file')!, 'create', { file, objectType: 'bug', objectID: 1 }, {}, DEFAULT_CONFIG);
+            expect(requests[0].path).toBe('/files');
+            expect(requests[0].options.method).toBe('POST');
+            const form = requests[0].options.body as FormData;
+            expect(form).toBeInstanceOf(FormData);
+            expect(form.get('objectType')).toBe('bug');
+            expect(form.get('objectID')).toBe('1');
+            expect(await (form.get('file') as Blob).text()).toBe('attachment content');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('executes list commands and applies SDK-side processing', async () => {
         const { client, requests } = mockClient(() => ({
             status: 'success',
@@ -36,7 +126,7 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('product')!,
             'list',
-            [],
+            {},
             {
                 filter: ['status:active'],
                 search: ['保留'],
@@ -71,7 +161,7 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('product')!,
             'list',
-            [],
+            {},
             {
                 filter: ['status:active,priority>=2', 'owner.name=dev1'],
                 search: ['产品,1', '项目1'],
@@ -88,6 +178,21 @@ describe('module executor (zentao-api request pipeline)', () => {
         ]);
     });
 
+    test('uses module pagination config when the CLI option is omitted', async () => {
+        const { client, requests } = mockClient(() => ({ status: 'success', products: [] }));
+
+        await executeModuleCommand(
+            client,
+            getModule('product')!,
+            'list',
+            {},
+            {},
+            { ...DEFAULT_CONFIG, defaultRecPerPage: 25, pagers: { product: 50 } },
+        );
+
+        expect(requests[0].options.query).toMatchObject({ recPerPage: 50 });
+    });
+
     test('executes get commands with HTML conversion and pick', async () => {
         const { client, requests } = mockClient(() => ({
             status: 'success',
@@ -98,7 +203,7 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('user')!,
             'get',
-            ['1'],
+            { userID: 1 },
             { pick: 'id,bio' },
             DEFAULT_CONFIG,
         );
@@ -121,7 +226,7 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('product')!,
             'list',
-            [],
+            {},
             { pick: 'id,desc' },
             { ...DEFAULT_CONFIG, htmlToMarkdown: false },
         );
@@ -129,7 +234,7 @@ describe('module executor (zentao-api request pipeline)', () => {
         expect(result.data).toEqual([{ id: 1, desc: '<p>Hello</p>' }]);
     });
 
-    test('rejects the reserved --all option instead of silently returning one page', async () => {
+    test('rejects incomplete all results when the server omits its pager', async () => {
         const { client, requests } = mockClient(() => ({
             status: 'success',
             products: [{ id: 1 }],
@@ -139,11 +244,11 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('product')!,
             'list',
-            [],
+            {},
             { all: true },
             DEFAULT_CONFIG,
-        )).rejects.toThrow('尚未支持自动翻页');
-        expect(requests).toHaveLength(0);
+        )).rejects.toThrow('服务端未返回分页信息');
+        expect(requests).toHaveLength(1);
     });
 
     test('returns the original API response in raw mode without local processing', async () => {
@@ -156,8 +261,8 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('product')!,
             'list',
-            [],
-            { format: 'raw', filter: ['status=closed'], pick: 'id' },
+            {},
+            { format: 'raw' },
             DEFAULT_CONFIG,
         );
 
@@ -168,6 +273,27 @@ describe('module executor (zentao-api request pipeline)', () => {
         expect(result.rawResponse).toEqual(result.data);
     });
 
+    test('rejects raw API failures while retaining the original response details', async () => {
+        const failure = { status: 'fail', message: 'Deletion refused', reason: 'linked objects exist' };
+        const { client, requests } = mockClient(() => failure);
+
+        await expect(executeModuleCommand(
+            client, getModule('product')!, 'delete', { productID: 1 }, { format: 'raw' }, DEFAULT_CONFIG,
+        )).rejects.toMatchObject({
+            code: '2008',
+            message: expect.stringContaining('Deletion refused'),
+            details: failure,
+        });
+        expect(requests).toHaveLength(1);
+    });
+
+    test('reports a rejected raw save when the server uses a result field', async () => {
+        const failure = { result: 'fail', message: 'Save refused' };
+        const { client } = mockClient(() => Response.json(failure));
+        await expect(executeModuleCommand(client, getModule('product')!, 'create', { name: 'Test product' }, { format: 'raw' },
+            DEFAULT_CONFIG)).rejects.toMatchObject({ code: '2008', details: failure });
+    });
+
     test('executes create commands and retains the normalized response', async () => {
         const rawResponse = { status: 'success', id: 7, message: 'created' };
         const { client, requests } = mockClient(() => rawResponse);
@@ -176,8 +302,8 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('user')!,
             'create',
-            [],
-            { account: 'dev1', realname: 'Dev One', password: 'secret' } as never,
+            { account: 'dev1', realname: 'Dev One', password: 'secret' },
+            {},
             DEFAULT_CONFIG,
         );
 
@@ -200,8 +326,8 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('user')!,
             'create',
-            [],
-            { account: 'dev1', realname: 'Dev One' } as never,
+            { account: 'dev1', realname: 'Dev One' },
+            {},
             DEFAULT_CONFIG,
         )).rejects.toThrow();
     });
@@ -229,8 +355,8 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('user')!,
             'update',
-            ['1'],
-            { email: 'new@example.com' } as never,
+            { userID: 1, email: 'new@example.com' },
+            {},
             DEFAULT_CONFIG,
         );
 
@@ -253,8 +379,8 @@ describe('module executor (zentao-api request pipeline)', () => {
             client,
             getModule('user')!,
             'create',
-            [],
-            { account: 'a', realname: 'b', password: 'c' } as never,
+            { account: 'a', realname: 'b', password: 'c' },
+            {},
             DEFAULT_CONFIG,
         );
 

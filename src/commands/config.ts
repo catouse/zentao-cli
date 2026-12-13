@@ -1,91 +1,70 @@
+import { resolveAuthSource } from '../auth/flow.js';
 import { Command } from 'commander';
-import { getCurrentProfile, getProfileConfig, setProfileConfig } from '../config/store.js';
-import { VALID_CONFIG_KEYS } from '../config/defaults.js';
-import { ZentaoError, formatError } from '../errors.js';
-import { formatJson } from '../utils/format';
-import type { GlobalOptions } from '../types/index.js';
+import { getProfileConfig, setProfileConfig, getConfigPath } from '../config/store.js';
+import { emitResult } from '../utils/output.js';
+import { DEFAULT_CONFIG, preferences, type UserConfig } from '../config/defaults.js';
+import { ZentaoError } from '../errors.js';
 
-/** 注册 `zentao config get|set`：读写当前 Profile 下的用户偏好 */
+function configKey(name: string): keyof UserConfig {
+    if (!Object.hasOwn(DEFAULT_CONFIG, name)) throw new ZentaoError('E2004', { field: name, value: '' });
+    return name as keyof UserConfig;
+}
+
+function parseConfigValue(key: keyof UserConfig, value: string): unknown {
+    const invalid = () => new ZentaoError('E2004', { field: key, value });
+    let input: unknown = value;
+    if (key === 'pagers') {
+        try { input = JSON.parse(value); } catch { throw invalid(); }
+        // Zod ignores __proto__ when parsing records. Check that entry before preserving the original keys.
+        if (input && typeof input === 'object' && Object.hasOwn(input, '__proto__')
+            && !preferences.shape.pagers.valueType.safeParse(Reflect.get(input, '__proto__')).success) throw invalid();
+    } else if (typeof DEFAULT_CONFIG[key] === 'number') {
+        input = Number(value);
+    } else if (typeof DEFAULT_CONFIG[key] === 'boolean') {
+        if (value === 'true') input = true;
+        if (value === 'false') input = false;
+    }
+    if (!preferences.shape[key].safeParse(input).success) throw invalid();
+    return input;
+}
+
+/** Configuration writes patch one field in the selected saved profile. */
 export function registerConfigCommand(program: Command): void {
-    const configCmd = program
-        .command('config')
-        .description('管理用户配置');
-
-    configCmd
-        .command('get')
-        .description('查看配置')
-        .argument('[key]', '配置项名称')
-        .action((key: string | undefined) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            try {
-                const profile = getCurrentProfile();
-                if (!profile) throw new ZentaoError('E1006');
-
-                const config = getProfileConfig(profile);
-
-                if (key) {
-                    if (!VALID_CONFIG_KEYS.includes(key)) {
-                        throw new ZentaoError('E2004', { field: key, value: '' });
-                    }
-                    const value = config[key as keyof typeof config];
-                    if (globalOpts.format === 'json' || globalOpts.format === 'raw') {
-                        console.log(formatJson({ [key]: value }));
-                    } else {
-                        console.log(typeof value === 'object' ? formatJson(value) : String(value));
-                    }
-                    return;
-                }
-
-                if (globalOpts.format === 'json' || globalOpts.format === 'raw') {
-                    console.log(formatJson(config));
-                } else {
-                    for (const [k, v] of Object.entries(config)) {
-                        console.log(`${k}: ${JSON.stringify(v)}`);
-                    }
-                }
-            } catch (error) {
-                if (error instanceof ZentaoError) {
-                    console.error(formatError(error, globalOpts.format ?? 'markdown'));
-                    process.exit(1);
-                }
-                throw error;
-            }
-        });
-
-    configCmd
-        .command('set')
-        .description('设置配置')
-        .argument('<key>', '配置项名称')
-        .argument('<value>', '配置值')
-        .action((key: string, value: string) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            try {
-                const profile = getCurrentProfile();
-                if (!profile) throw new ZentaoError('E1006');
-
-                if (!VALID_CONFIG_KEYS.includes(key)) {
-                    throw new ZentaoError('E2004', { field: key, value });
-                }
-
-                let parsed: unknown = value;
-                if (value === 'true') parsed = true;
-                else if (value === 'false') parsed = false;
-                else if (/^\d+$/.test(value)) parsed = Number(value);
-                else {
-                    try { parsed = JSON.parse(value); } catch { /* keep as string */ }
-                }
-
-                setProfileConfig(profile, key, parsed);
-
-                if (!globalOpts.silent) {
-                    console.log(`已设置 ${key} = ${JSON.stringify(parsed)}`);
-                }
-            } catch (error) {
-                if (error instanceof ZentaoError) {
-                    console.error(formatError(error, globalOpts.format ?? 'markdown'));
-                    process.exit(1);
-                }
-                throw error;
-            }
-        });
+    const config = program.command('config').description('查询配置来源并修改已保存账号的偏好');
+    config.action(() => config.outputHelp());
+    const selected = (cmd: Command) => {
+        try { return resolveAuthSource(cmd.optsWithGlobals().profile).profile; }
+        catch (error) {
+            if (error instanceof ZentaoError && error.code === '1006') return undefined;
+            throw error;
+        }
+    };
+    config.command('path').description('显示配置文件路径').action((_opts, cmd: Command) => emitResult({ path: getConfigPath() }, cmd.optsWithGlobals()));
+    config.command('list').description('列出有效配置及来源').action((_opts, cmd: Command) => {
+        const profile = selected(cmd);
+        const values = profile ? getProfileConfig(profile) : DEFAULT_CONFIG;
+        emitResult(Object.entries(DEFAULT_CONFIG).map(([key]) => ({ key, value: values[key as keyof typeof values],
+            source: profile?.config && Object.hasOwn(profile.config, key) ? 'profile' : 'default' })), cmd.optsWithGlobals());
+    });
+    config.command('get').argument('<key>').description('查看一个配置项').action((name: string, _opts, cmd: Command) => {
+        const key = configKey(name);
+        const profile = selected(cmd);
+        const values = profile ? getProfileConfig(profile) : DEFAULT_CONFIG;
+        emitResult({ key, value: values[key], source: profile?.config && Object.hasOwn(profile.config, key) ? 'profile' : 'default' }, cmd.optsWithGlobals());
+    });
+    config.command('set').argument('<key>').argument('<value>').description('修改一个配置项').action((name: string, value: string, _opts, cmd: Command) => {
+        const key = configKey(name);
+        const parsed = parseConfigValue(key, value);
+        const profile = selected(cmd);
+        if (!profile) throw new ZentaoError('E1006');
+        setProfileConfig(profile, key, parsed);
+        emitResult({ key, value: parsed, source: 'profile' }, cmd.optsWithGlobals());
+    });
+    config.command('unset').argument('<key>').description('恢复默认值').action((name: string, _opts, cmd: Command) => {
+        const key = configKey(name);
+        const profile = selected(cmd);
+        if (!profile) throw new ZentaoError('E1006');
+        setProfileConfig(profile, key, undefined);
+        emitResult({ key, value: DEFAULT_CONFIG[key], source: 'default' }, cmd.optsWithGlobals());
+    });
 }

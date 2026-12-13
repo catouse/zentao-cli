@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fafbfc" />
+    <meta
+      name="description"
+      content="用 ZenTao CLI 在 Claude Code、Codex、Cursor 或 WorkBuddy 中查任务、读需求、跟进 Bug。查看 13 个客户端的接入指南，查找禅道命令与参数。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="ZenTao CLI · 在 Agent 里直接查禅道" />
+    <meta
+      property="og:description"
+      content="在 Agent 和终端里查任务、读需求、跟进 Bug。选择你的客户端，完成首次禅道查询。"
+    />
+    <link rel="icon" type="image/png" href="%BASE_URL%brand/favicon.png" />
+    <title>ZenTao CLI · 在 Agent 里直接查禅道</title>
+    <script>
+      try {
+        const savedTheme = localStorage.getItem("zentao-site-theme");
+        document.documentElement.dataset.theme =
+          savedTheme === "dark" || savedTheme === "light"
+            ? savedTheme
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+      } catch {
+        document.documentElement.dataset.theme = matchMedia(
+          "(prefers-color-scheme: dark)",
+        ).matches
+          ? "dark"
+          : "light";
+      }
+    </script>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body id="top" class="home">
+    <a class="skip-link" href="#main">跳到主要内容</a>
+    <header class="header">
+      <div class="container header-inner">
+        <a class="wordmark" href="#top" aria-label="ZenTao CLI 首页">
+          <img
+            class="brand-light"
+            src="%BASE_URL%brand/pixel-tao-terminal-blue-flat.svg"
+            alt=""
+            width="36"
+            height="36"
+          />
+          <img
+            class="brand-dark"
+            src="%BASE_URL%brand/pixel-tao-reverse.svg"
+            alt=""
+            width="36"
+            height="36"
+          />
+          <span>ZenTao CLI</span>
+        </a>
+        <nav id="navigation" class="navigation" aria-label="主导航">
+          <a href="#agents">接入指南</a>
+          <a href="%BASE_URL%docs/index.html">文档</a>
+          <a href="%BASE_URL%docs/command-explorer.html">命令查询</a>
+        </nav>
+        <div class="header-actions">
+          <a
+            class="github-link"
+            href="https://github.com/easysoft/zentao-cli"
+            aria-label="在 GitHub 查看 ZenTao CLI"
+          >
+            <span data-icon="github-logo"></span><span>GitHub</span>
+          </a>
+          <button
+            class="icon-button theme-toggle"
+            type="button"
+            aria-label="切换深色模式"
+            hidden
+          ></button>
+          <button
+            class="icon-button menu-toggle"
+            type="button"
+            aria-label="打开导航菜单"
+            aria-expanded="false"
+            aria-controls="navigation"
+            hidden
+          >
+            <span data-icon="list"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-content container">
+          <div class="hero-copy">
+            <h1 id="hero-title">
+              在 Agent 里<br />直接查禅道<span
+                class="cursor"
+                aria-hidden="true"
+              ></span>
+            </h1>
+            <p>
+              在 Claude Code、Codex 或 Cursor 里<br />查任务、读需求、跟进 Bug。
+            </p>
+            <div class="hero-actions">
+              <a class="button" href="#agents"
+                >接入我的 Agent <span data-icon="arrow-right"></span
+              ></a>
+              <a class="button button-secondary" href="#start"
+                ><span data-icon="terminal"></span>安装 CLI</a
+              >
+            </div>
+          </div>
+          <div
+            class="hero-demo terminal"
+            role="group"
+            aria-label="Agent 查询示例"
+          >
+            <div class="terminal-bar">
+              <div class="terminal-tabs" role="tablist" aria-label="查询场景">
+                <button
+                  id="tab-task"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="panel-task"
+                  data-demo="task"
+                >
+                  <span data-icon="list-bullets"></span>我的任务
+                </button>
+                <button
+                  id="tab-bug"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-bug"
+                  tabindex="-1"
+                  data-demo="bug"
+                >
+                  <span data-icon="bug"></span>处理 Bug
+                </button>
+                <button
+                  id="tab-story"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-story"
+                  tabindex="-1"
+                  data-demo="story"
+                >
+                  <span data-icon="file-text"></span>查找需求
+                </button>
+              </div>
+              <span class="demo-label">示例数据</span>
+            </div>
+            <div
+              id="panel-task"
+              class="demo-panel"
+              role="tabpanel"
+              aria-labelledby="tab-task"
+              tabindex="0"
+            >
+              <h2>
+                <span data-icon="caret-right"></span>我在禅道中有哪些任务？
+              </h2>
+              <p>你有 3 个任务，1 个进行中，2 个未开始。</p>
+              <ul class="demo-results">
+                <li>
+                  <code>#108</code>实现登录功能<span class="progress"
+                    ><span data-icon="circle-half"></span>进行中</span
+                  >
+                </li>
+                <li>
+                  <code>#109</code>补充接口测试<span
+                    ><span data-icon="circle"></span>未开始</span
+                  >
+                </li>
+                <li>
+                  <code>#112</code>更新使用文档<span
+                    ><span data-icon="circle"></span>未开始</span
+                  >
+                </li>
+              </ul>
+              <div class="demo-tools">
+                <details>
+                  <summary>
+                    <span data-icon="caret-right"></span>查看调用命令
+                  </summary>
+                  <div class="command-line">
+                    <code id="demo-task" data-cli-command
+                      >zentao my tasks --fields=id,name,status</code
+                    >
+                    <button
+                      class="icon-button"
+                      data-copy-target="demo-task"
+                      aria-label="复制任务查询命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <a
+                    class="inline-link"
+                    href="%BASE_URL%docs/command-explorer.html#action-my-tasks"
+                    >查看参数 <span data-icon="arrow-up-right"></span
+                  ></a>
+                </details>
+                <button
+                  data-copy-target="prompt-task"
+                  data-copy-message="提问已复制"
+                >
+                  <span data-icon="copy"></span>复制提问
+                </button>
+                <span id="prompt-task" hidden
+                  >列出我在禅道中的任务，显示编号、名称和状态，并按状态分组。</span
+                >
+              </div>
+            </div>
+            <div
+              id="panel-bug"
+              class="demo-panel"
+              role="tabpanel"
+              aria-labelledby="tab-bug"
+              tabindex="0"
+              hidden
+            >
+              <h2>
+                <span data-icon="caret-right"></span>产品 1 有哪些未解决的 Bug？
+              </h2>
+              <p>2 个未解决的 Bug，涉及登录和搜索。</p>
+              <ul class="demo-results">
+                <li>
+                  <code>#329</code>登录后页面未跳转<span class="progress"
+                    ><span data-icon="circle-dashed"></span>激活</span
+                  >
+                </li>
+                <li>
+                  <code>#335</code>搜索条件未保留<span class="progress"
+                    ><span data-icon="circle-dashed"></span>激活</span
+                  >
+                </li>
+              </ul>
+              <div class="demo-tools">
+                <details>
+                  <summary>
+                    <span data-icon="caret-right"></span>查看调用命令
+                  </summary>
+                  <div class="command-line">
+                    <code id="demo-bug" data-cli-command
+                      >zentao bug list --product=1 --all --filter
+                      'status=active' --fields=id,title,status</code
+                    >
+                    <button
+                      class="icon-button"
+                      data-copy-target="demo-bug"
+                      aria-label="复制 Bug 查询命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <a
+                    class="inline-link"
+                    href="%BASE_URL%docs/command-explorer.html#action-bug-list"
+                    >查看参数 <span data-icon="arrow-up-right"></span
+                  ></a>
+                </details>
+                <button
+                  data-copy-target="prompt-bug"
+                  data-copy-message="提问已复制"
+                >
+                  <span data-icon="copy"></span>复制提问
+                </button>
+                <span id="prompt-bug" hidden
+                  >先让我选一个禅道产品，再列出这个产品未解决的
+                  Bug，显示编号和标题。</span
+                >
+              </div>
+            </div>
+            <div
+              id="panel-story"
+              class="demo-panel"
+              role="tabpanel"
+              aria-labelledby="tab-story"
+              tabindex="0"
+              hidden
+            >
+              <h2>
+                <span data-icon="caret-right"></span>产品 1
+                中有哪些登录相关需求？
+              </h2>
+              <p>找到 2 条需求，已激活和草稿各 1 条。</p>
+              <ul class="demo-results">
+                <li>
+                  <code>#86</code>支持邮箱验证码登录<span class="progress"
+                    ><span data-icon="check-circle"></span>激活</span
+                  >
+                </li>
+                <li>
+                  <code>#91</code>记住上次登录方式<span
+                    ><span data-icon="circle-dashed"></span>草稿</span
+                  >
+                </li>
+              </ul>
+              <div class="demo-tools">
+                <details>
+                  <summary>
+                    <span data-icon="caret-right"></span>查看调用命令
+                  </summary>
+                  <div class="command-line">
+                    <code id="demo-story" data-cli-command
+                      >zentao story list --product=1 --all --search=登录
+                      --search-fields=title --fields=id,title,status</code
+                    >
+                    <button
+                      class="icon-button"
+                      data-copy-target="demo-story"
+                      aria-label="复制需求查询命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <a
+                    class="inline-link"
+                    href="%BASE_URL%docs/command-explorer.html#action-story-list"
+                    >查看参数 <span data-icon="arrow-up-right"></span
+                  ></a>
+                </details>
+                <button
+                  data-copy-target="prompt-story"
+                  data-copy-message="提问已复制"
+                >
+                  <span data-icon="copy"></span>复制提问
+                </button>
+                <span id="prompt-story" hidden
+                  >先让我选一个禅道产品，再找出标题包含“登录”的需求，显示编号、标题和状态。</span
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="wave-viewport" aria-hidden="true">
+          <canvas class="wave"></canvas>
+        </div>
+      </section>
+
+      <section
+        id="agents"
+        class="container setup section"
+        aria-labelledby="agents-title"
+      >
+        <span id="start" aria-hidden="true"></span>
+        <div class="section-heading">
+          <h2 id="agents-title">接入你的 Agent</h2>
+          <a class="inline-link" href="%BASE_URL%docs/mcp-user-guide.html"
+            >公司已部署 MCP 服务？直接接入
+            <span data-icon="arrow-up-right"></span
+          ></a>
+        </div>
+        <div class="integration-layout">
+          <!-- agent-selector -->
+          <div class="guide">
+            <div class="guide-heading">
+              <div class="guide-client">
+                <h3 id="guide-title"></h3>
+                <span data-icon="caret-down"></span>
+                <select id="agent-picker" aria-label="选择客户端">
+                  <!-- agent-options -->
+                </select>
+              </div>
+              <button
+                class="quiet-button"
+                id="copy-guide"
+                aria-label="复制接入指南链接"
+              >
+                <span data-icon="link"></span><span>复制链接</span>
+              </button>
+            </div>
+            <div class="guide-steps">
+              <details class="step install" open>
+                <summary>
+                  <span class="step-title">安装并登录 CLI</span
+                  ><span data-icon="caret-down"></span>
+                </summary>
+                <div class="install-options">
+                  <div
+                    class="install-tabs"
+                    role="tablist"
+                    aria-label="安装方式"
+                  >
+                    <button
+                      id="tab-npm"
+                      role="tab"
+                      aria-selected="true"
+                      aria-controls="panel-npm"
+                      data-install="npm"
+                    >
+                      npm
+                    </button>
+                    <button
+                      id="tab-bun"
+                      role="tab"
+                      aria-selected="false"
+                      aria-controls="panel-bun"
+                      data-install="bun"
+                      tabindex="-1"
+                    >
+                      Bun
+                    </button>
+                    <button
+                      id="tab-npx"
+                      role="tab"
+                      aria-selected="false"
+                      aria-controls="panel-npx"
+                      data-install="npx"
+                      tabindex="-1"
+                      hidden
+                    >
+                      npx 试用
+                    </button>
+                  </div>
+                  <span id="runtime">Node.js ≥ 18</span>
+                </div>
+                <div class="command-group">
+                  <div
+                    id="panel-npm"
+                    class="command-line"
+                    role="tabpanel"
+                    aria-labelledby="tab-npm"
+                  >
+                    <code id="install-npm">npm install -g zentao-cli</code>
+                    <button
+                      class="icon-button"
+                      data-copy-target="install-npm"
+                      aria-label="复制 npm 安装命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <div
+                    id="panel-bun"
+                    class="command-line"
+                    role="tabpanel"
+                    aria-labelledby="tab-bun"
+                    hidden
+                  >
+                    <code id="install-bun">bun install -g zentao-cli</code>
+                    <button
+                      class="icon-button"
+                      data-copy-target="install-bun"
+                      aria-label="复制 Bun 安装命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <div
+                    id="panel-npx"
+                    class="command-line"
+                    role="tabpanel"
+                    aria-labelledby="tab-npx"
+                    hidden
+                  >
+                    <code id="install-npx">npx zentao-cli --version</code>
+                    <button
+                      class="icon-button"
+                      data-copy-target="install-npx"
+                      aria-label="复制 npx 试用命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <div class="command-line">
+                    <code id="login-command" data-cli-command
+                      >zentao login</code
+                    >
+                    <button
+                      class="icon-button"
+                      data-copy-target="login-command"
+                      aria-label="复制登录命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                  <div class="command-line">
+                    <code id="product-command" data-cli-command
+                      >zentao product list</code
+                    >
+                    <button
+                      class="icon-button"
+                      data-copy-target="product-command"
+                      aria-label="复制产品查询命令"
+                    >
+                      <span data-icon="copy"></span>
+                    </button>
+                  </div>
+                </div>
+                <p class="guide-note" id="install-note">
+                  在运行 Agent
+                  的电脑上执行。按提示登录禅道，能看到产品列表即可继续。
+                </p>
+              </details>
+              <!-- agent-guides -->
+              <section
+                class="step integration-panel"
+                id="guide-panel-cli"
+                aria-labelledby="guide-tab-cli"
+                role="tabpanel"
+                hidden
+              >
+                <h4 class="step-title">查看我的任务</h4>
+                <div class="command-line">
+                  <code id="cli-example" data-cli-command
+                    >zentao my tasks --fields=id,name,status</code
+                  >
+                  <button
+                    class="icon-button"
+                    data-copy-target="cli-example"
+                    aria-label="复制示例命令"
+                  >
+                    <span data-icon="copy"></span>
+                  </button>
+                </div>
+                <div class="guide-docs">
+                  <a href="#features"
+                    >更多命令 <span data-icon="arrow-right"></span
+                  ></a>
+                  <a href="%BASE_URL%docs/cli-usage.html"
+                    >CLI 使用文档 <span data-icon="arrow-up-right"></span
+                  ></a>
+                  <a href="https://github.com/easysoft/zentao-cli/releases"
+                    >下载独立可执行文件 <span data-icon="arrow-up-right"></span
+                  ></a>
+                </div>
+              </section>
+              <section class="step" id="try">
+                <h4 class="step-title">在新对话中提问</h4>
+                <div class="command-line prompt-line">
+                  <blockquote id="guide-prompt">
+                    列出我在禅道中的任务，显示编号、名称和状态，并按状态分组。
+                  </blockquote>
+                  <button
+                    class="icon-button"
+                    data-copy-target="guide-prompt"
+                    data-copy-message="提问已复制"
+                    aria-label="复制示例提问"
+                  >
+                    <span data-icon="copy"></span>
+                  </button>
+                </div>
+              </section>
+            </div>
+            <div id="client-docs" class="guide-docs"></div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="features"
+        class="cli-section section"
+        aria-labelledby="features-title"
+      >
+        <div class="container cli-layout">
+          <div>
+            <h2 id="features-title">在终端里使用禅道</h2>
+            <p>
+              <!-- module-count -->
+              个业务模块，<!-- action-count -->
+              个 API 操作。
+            </p>
+            <a class="button" href="%BASE_URL%docs/command-explorer.html"
+              >查找命令 <span data-icon="arrow-up-right"></span
+            ></a>
+            <nav class="modules" aria-label="常用模块">
+              <a href="%BASE_URL%docs/command-explorer.html#module-product"
+                >产品 <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-project"
+                >项目 <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-story"
+                >需求 <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-task"
+                >任务 <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-bug"
+                >Bug <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-testcase"
+                >测试 <span data-icon="arrow-right"></span
+              ></a>
+              <a href="%BASE_URL%docs/command-explorer.html#module-doc"
+                >文档 <span data-icon="arrow-right"></span
+              ></a>
+            </nav>
+          </div>
+          <div class="terminal output-demo">
+            <div class="terminal-bar">
+              <div class="terminal-tabs" role="tablist" aria-label="输出格式">
+                <button
+                  id="tab-md"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="panel-md"
+                  data-format="markdown"
+                >
+                  Markdown
+                </button>
+                <button
+                  id="tab-json"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-json"
+                  data-format="json"
+                  tabindex="-1"
+                >
+                  JSON
+                </button>
+              </div>
+              <button
+                class="icon-button"
+                data-copy-target="output-command"
+                aria-label="复制输出命令"
+              >
+                <span data-icon="copy"></span>
+              </button>
+            </div>
+            <div class="output-command">
+              <code id="output-command" data-cli-command
+                >zentao product list --fields=id,name --format=markdown</code
+              >
+            </div>
+            <div
+              id="panel-md"
+              class="output-panel"
+              role="tabpanel"
+              aria-labelledby="tab-md"
+              tabindex="0"
+            >
+              <pre><code>| <span>id</span> | <span>name</span> |
+| <span>---</span> | <span>---</span> |
+| <span>1</span> | <span>团队知识库</span> |
+| <span>2</span> | <span>客户服务平台</span> |
+
+<small>已显示 2 项，共 2 项，当前第 1 页，每页 20 条</small></code></pre>
+            </div>
+            <div
+              id="panel-json"
+              class="output-panel"
+              role="tabpanel"
+              aria-labelledby="tab-json"
+              tabindex="0"
+              hidden
+            >
+              <pre><code>[
+  { "id": 1, "name": "团队知识库" },
+  { "id": 2, "name": "客户服务平台" }
+]</code></pre>
+              <details class="full-json">
+                <summary>完整 JSON（上方为 data 字段）</summary>
+                <pre><code>{
+  "ok": true,
+  "data": [
+    { "id": 1, "name": "团队知识库" },
+    { "id": 2, "name": "客户服务平台" }
+  ],
+  "meta": {
+    "returned": 2, "fetched": 2, "page": 1,
+    "pageSize": 20, "total": 2, "hasMore": false,
+    "truncated": false, "processingScope": "page",
+    "totalScope": "serverBeforeLocalProcessing",
+    "resultObjectType": "product"
+  }
+}</code></pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section
+        class="section container faq-section"
+        aria-labelledby="faq-title"
+      >
+        <h2 id="faq-title">常见问题</h2>
+        <div class="faq-list">
+          <details>
+            <summary>需要什么运行环境？<span data-icon="plus"></span></summary>
+            <p>
+              npm 和 npx 需要 Node.js 18 或更高版本。也可以用 Bun<span
+                data-repository-only
+                >，或从<a href="https://github.com/easysoft/zentao-cli/releases"
+                  >发布页下载独立可执行文件</a
+                ></span
+              >。查询数据需要可访问的禅道站点和相应账号权限。
+            </p>
+          </details>
+          <details>
+            <summary>支持哪些禅道版本？<span data-icon="plus"></span></summary>
+            <p>
+              支持开源版 22.0、企业版 biz13.0、旗舰版 max8.0、IPD 版 ipd5.0
+              及以上。不同操作有各自的最低版本要求，CLI 会在请求前检查。
+            </p>
+          </details>
+          <details>
+            <summary>
+              Skill 和 MCP 怎么选？<span data-icon="plus"></span>
+            </summary>
+            <p>
+              能执行终端命令的编码 Agent 可以安装
+              Skill。需要以工具方式调用禅道时，选择 MCP。本地 MCP 复用 CLI
+              的登录，切换账号后请重连服务。
+            </p>
+          </details>
+          <details>
+            <summary>
+              Agent 找不到 zentao 命令？<span data-icon="plus"></span>
+            </summary>
+            <p>
+              在 Agent 所在电脑运行
+              <code>zentao --version</code
+              >，确认已全局安装。若桌面客户端没有读取终端的 PATH，可以将 MCP
+              配置中的
+              <code>command</code> 改成可执行文件的绝对路径，再重启客户端。
+            </p>
+          </details>
+          <details>
+            <summary>
+              公司已有 MCP 服务，如何接入？<span data-icon="plus"></span>
+            </summary>
+            <p>
+              使用管理员提供的接入页面，在本机配置服务地址和个人 Token，无需安装
+              CLI。请勿把 Token 发送给 Agent。<a
+                href="%BASE_URL%docs/mcp-user-guide.html"
+                >查看接入步骤</a
+              >
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="footer container">
+      <a class="wordmark" href="#top" aria-label="返回 ZenTao CLI 首页">
+        <img
+          class="brand-light"
+          src="%BASE_URL%brand/pixel-tao-terminal-blue-flat.svg"
+          alt=""
+          width="30"
+          height="30"
+        />
+        <img
+          class="brand-dark"
+          src="%BASE_URL%brand/pixel-tao-reverse.svg"
+          alt=""
+          width="30"
+          height="30"
+        />
+        <span>ZenTao CLI</span>
+      </a>
+      <span>MIT License</span>
+      <nav aria-label="页脚">
+        <a href="%BASE_URL%docs/index.html">文档</a>
+        <a href="https://github.com/easysoft/zentao-cli">GitHub</a>
+        <a href="https://github.com/easysoft/zentao-cli/issues">问题反馈</a>
+        <a href="https://www.zentao.net/">禅道官网</a>
+      </nav>
+    </footer>
+    <div
+      id="copy-status"
+      class="copy-status"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    ></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

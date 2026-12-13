@@ -1,7 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { getModule, getModuleNames, isModuleName, getAllModules, getObjectProps } from '../src/modules';
-import { findAction, getAvailableActions, getAction } from '../src/modules';
-import { buildParams } from '../src/modules/args';
+import { getModule, getModuleNames, getAllModules, getObjectProps, getAction } from '../src/modules/helper.js';
 
 describe('module registry (zentao-api)', () => {
     test('contains expected modules', () => {
@@ -11,7 +9,9 @@ describe('module registry (zentao-api)', () => {
         expect(names).toContain('task');
         expect(names).toContain('story');
         expect(names).toContain('user');
-        expect(names.length).toBe(19);
+        for (const name of ['issue', 'risk', 'meeting', 'workflow', 'doc', 'todo', 'my', 'db', 'knowledge', 'knowledgelib']) {
+            expect(names).toContain(name);
+        }
     });
 
     test('getAllModules returns every registered module', () => {
@@ -22,7 +22,7 @@ describe('module registry (zentao-api)', () => {
         const mod = getModule('product');
         expect(mod).toBeDefined();
         expect(mod!.name).toBe('product');
-        const listAction = findAction(mod!, 'list');
+        const listAction = getAction(mod!, 'list');
         expect(listAction).toBeDefined();
         expect(listAction!.path).toBe('/products');
     });
@@ -42,15 +42,12 @@ describe('module registry (zentao-api)', () => {
         expect(props.name).toBe('产品名称');
     });
 
-    test('every registered module has object property definitions', () => {
-        for (const name of getModuleNames()) {
-            expect(Object.keys(getObjectProps(name)).length).toBeGreaterThan(0);
-        }
-    });
-
-    test('isModuleName identifies valid modules', () => {
-        expect(isModuleName('product')).toBe(true);
-        expect(isModuleName('unknown')).toBe(false);
+    test('only modules without SDK property metadata have empty definitions', () => {
+        const missing = getModuleNames().filter(name => Object.keys(getObjectProps(name)).length === 0);
+        expect(missing.sort()).toEqual([
+            'auditplan', 'baseline', 'change', 'db', 'deliverable', 'knowledge', 'knowledgelib', 'nc',
+            'opportunity', 'process', 'relation', 'repo', 'resourcecalendar', 'setting', 'space', 'weekly', 'workflowgroup',
+        ]);
     });
 
     test('bug module has correct actions', () => {
@@ -59,6 +56,7 @@ describe('module registry (zentao-api)', () => {
         expect(actions).toContain('resolve');
         expect(actions).toContain('close');
         expect(actions).toContain('activate');
+        expect(actions).toContain('confirm');
     });
 
     test('task module has correct actions', () => {
@@ -72,14 +70,14 @@ describe('module registry (zentao-api)', () => {
 
     test('product module has list operation', () => {
         const product = getModule('product')!;
-        const listAction = findAction(product, 'list');
+        const listAction = getAction(product, 'list');
         expect(listAction).toBeDefined();
         expect(listAction!.name).toBe('list');
     });
 
     test('bug module has no top-level list (scoped list)', () => {
         const bug = getModule('bug')!;
-        const listAction = findAction(bug, 'list');
+        const listAction = getAction(bug, 'list');
         expect(listAction).toBeDefined();
         expect(listAction!.path).toBe('/{scope}/{scopeID}/bugs');
     });
@@ -95,6 +93,7 @@ describe('action lookup', () => {
     test('getAction resolves extension actions', () => {
         const mod = getModule('bug')!;
         expect(getAction(mod, 'resolve')?.name).toBe('resolve');
+        expect(getAction(mod, 'RESOLVE')?.name).toBe('resolve');
     });
 
     test('getAction returns undefined for unknown action', () => {
@@ -102,41 +101,4 @@ describe('action lookup', () => {
         expect(getAction(mod, 'nonexistent')).toBeUndefined();
     });
 
-    test('getAvailableActions returns action names', () => {
-        const mod = getModule('story')!;
-        const actions = getAvailableActions(mod);
-        expect(actions).toContain('change');
-        expect(actions).toContain('close');
-        expect(actions).toContain('activate');
-    });
-});
-
-describe('buildParams (argv parsing)', () => {
-    test('positional numeric id becomes params.id', () => {
-        const params = buildParams({}, 'update', ['1', '--name=产品1']);
-        expect(params.id).toBe('1');
-        expect(params.name).toBe('产品1');
-    });
-
-    test('positional id for delete', () => {
-        const params = buildParams({}, 'delete', ['1']);
-        expect(params.id).toBe('1');
-    });
-
-    test('positional JSON object becomes params.data', () => {
-        const params = buildParams({}, 'create', ['{"title":"hi"}']);
-        expect(params.data).toBe('{"title":"hi"}');
-    });
-
-    test('--params JSON is merged', () => {
-        const params = buildParams({ params: '{"severity":2}' }, 'create', []);
-        expect(params.severity).toBe(2);
-    });
-
-    test('--key=value coerces basic types', () => {
-        const params = buildParams({}, 'create', ['--num=3', '--flag=true', '--name=foo']);
-        expect(params.num).toBe(3);
-        expect(params.flag).toBe(true);
-        expect(params.name).toBe('foo');
-    });
 });

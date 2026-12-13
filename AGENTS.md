@@ -1,4 +1,4 @@
-# AGENTDS.md
+# AGENTS.md
 
 ## Project Overview
 
@@ -19,18 +19,20 @@ bun test tests/<file>  # Run a single test file
 
 ## Architecture
 
+See the [implementation guide](./docs/implementation.md). Run `bun scripts/architecture.ts` for the current file-level runtime dependency graph.
+
 ### Core Abstraction: zentao-api SDK
 
 The ZenTao API layer (HTTP client, module registry, request resolution, response
 extraction, data utilities, error types) lives in the external [`zentao-api`](https://github.com/easysoft/zentao-api)
 package. The CLI consumes it and focuses on CLI/MCP concerns (argv parsing,
-rendering, help, config/workspace, auth flow).
+rendering, help, config, auth flow).
 
 - `zentao-api` — `ZentaoClient`, high-level `request()`, built-in module registry
   (`getModule`/`getModuleNames`/`getModuleAction`), data utils and `ZentaoError`.
 - `src/modules/helper.ts` — Thin wrappers over the SDK registry accessors plus
-  action lookup helpers (`getModule`, `getAllModules`, `findAction`, `getAction`).
-- `src/modules/args.ts` — Parses CLI argv/options into an SDK `request()` params object.
+  branded metadata and SDK compatibility rules for attachment IDs and upload batches.
+- `src/modules/cli-input.ts` parses CLI values. `src/modules/params.ts` normalizes aliases and validates prepared parameters for both CLI and MCP.
 - `src/modules/executor.ts` — Calls SDK `request()` (autoFill/throwOnFail) and
   passes unified list/single processing options; CLI supplies HTML→Markdown converters.
 - `src/errors.ts` — CLI `ZentaoError`/`formatError` plus `mapSdkError` to map SDK
@@ -47,11 +49,11 @@ src/
 ├── commands/              # Subcommand registrations & handlers
 │   ├── register-modules.ts  # Dynamic module→subcommand mapping
 │   ├── module-handler.ts    # Execute module commands & render output
-│   └── ...                  # login, config, mcp, crud, etc.
+│   └── ...                  # login, config, profile, mcp, etc.
 ├── api/index.ts           # SDK ZentaoClient re-export + createClient/getServerConfig
-├── modules/               # SDK wrappers: helper, args, executor
+├── modules/               # Action contracts, parameter validation and request execution
 ├── auth/                  # Login flow & credential prompting
-├── config/                # Persistent config (configstore) & workspace state
+├── config/                # Persistent profile/config state
 ├── mcp/                   # MCP server (tools + lifecycle)
 ├── types/                 # Shared TS types (re-export SDK types + CLI config/commands)
 └── utils/                 # Formatting, rendering, data processing, HTML→MD, etc.
@@ -62,7 +64,7 @@ src/
 - **Framework**: Bun's built-in test runner (`bun test`).
 - **Test files**: `tests/*.test.ts` — naming convention `<subject>.test.ts`.
 - **Helpers**: `tests/helpers.ts`.
-- **Integration tests**: Require `.env.test` with `ZENTAO_URL`, `ZENTAO_ACCOUNT`, `ZENTAO_PASSWORD`.
+- For connection tests during development, you can use the test environment settings in `.env.test`. If the file is missing, you can ask the user to create it and add the connection details.
 
 ## Build & Distribution
 
@@ -74,11 +76,11 @@ src/
 
 ## Release
 
-To prepare a new release (bump version, update CHANGES.md, tag), follow the steps in [.claude/commands/release.md](./.claude/commands/release.md).
+To prepare a new release (bump version, update CHANGES.md, tag), follow the project [release skill](./.agents/skills/release/SKILL.md).
 
 ## Code Conventions
 
-- **Runtime**: Bun (not Node.js). TypeScript, ESNext target, bundler module resolution.
+- **Development runtime**: Bun. Published npm builds run on Node.js 18 or newer. TypeScript uses an ESNext target and bundler module resolution.
 - **Language**: Code and comments in English; user-facing CLI strings in Chinese (简体中文).
 - **Error handling**: All domain errors use `ZentaoError` with structured codes from `src/errors.ts`. Never throw raw strings.
 - **Imports**: Use `.js` extension in import paths (ESM): `import { foo } from './bar.js'`.

@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="禅道 MCP 服务的部署指南：管理员部署一次，禅道用户在自己的 Agent 中填写服务地址和个人 Token 即可使用。">
+  <title>禅道 MCP 服务部署指南 · ZenTao CLI</title>
+  <script>
+    (function () {
+      var dark = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        var saved = localStorage.getItem("zentao-site-theme");
+        document.documentElement.dataset.theme = saved === "light" || saved === "dark" ? saved : dark;
+      } catch (error) {
+        document.documentElement.dataset.theme = dark;
+      }
+    })();
+  </script>
+  <style>
+    /* Site brand tokens (site/src/styles.css): mist page, deep-sea ink, square 4/3/2px geometry. */
+    :root {
+      --page: #f3f6f7; --surface: #fcfdfd; --surface-soft: #eaf0f2; --surface-blue: #e2edf1;
+      --ink: #0b2a43; --muted: #4e6878; --subtle: #526c7a;
+      --accent: #174d70; --accent-hover: #245e80; --accent-soft: #dfeaf0;
+      --border: #d2dfe5; --strong-border: #b5c9d3; --on-accent: #f3f6f7;
+      --terminal: #0b2a43; --terminal-top: #12364f; --terminal-ink: #e3eef2;
+      --terminal-muted: #a2becb; --terminal-line: #2b4b60; --terminal-accent: #a8d0df;
+      --scroll-thumb: #a0b7c2; --scroll-hover: #728f9e;
+      --shadow: 0 16px 36px -24px rgb(11 42 67 / 32%);
+      --sans: "Manrope Variable", "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: "JetBrains Mono Variable", "JetBrains Mono", "SFMono-Regular", Consolas, "PingFang SC", monospace;
+      --radius: 4px; --radius-small: 3px; --radius-label: 2px;
+      --topbar: 60px;
+      color-scheme: light;
+    }
+    :root[data-theme="dark"] {
+      --page: #06111e; --surface: #0b2032; --surface-soft: #102b3e; --surface-blue: #123247;
+      --ink: #e0ebef; --muted: #a1bac6; --subtle: #8ca8b7;
+      --accent: #91b9cb; --accent-hover: #b5d4e1; --accent-soft: #16374a;
+      --border: #234153; --strong-border: #426477; --on-accent: #06111e;
+      --terminal-line: #2b4b60;
+      --scroll-thumb: #426477; --scroll-hover: #7295a6;
+      --shadow: 0 18px 44px -26px rgb(3 11 21 / 60%);
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { scroll-padding-top: calc(var(--topbar) + 24px); scrollbar-color: var(--scroll-thumb) transparent; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.75 var(--sans); -webkit-font-smoothing: antialiased; }
+    p, li, dd { text-wrap: pretty; }
+    a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+    a:hover { color: var(--accent-hover); }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    code, pre, kbd, .mono { font-family: var(--mono); }
+    :not(pre) > code { font-size: .86em; padding: 1px 5px; border-radius: var(--radius-label); background: var(--surface-soft); border: 1px solid var(--border); overflow-wrap: anywhere; }
+    h1, h2, h3 { line-height: 1.35; letter-spacing: -.01em; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .skip-link { position: fixed; left: 12px; top: 10px; z-index: 50; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-small); transform: translateY(-160%); }
+    .skip-link:focus { transform: none; }
+    .icon { width: 16px; height: 16px; flex: none; }
+
+    /* Top bar */
+    .topbar { position: sticky; top: 0; z-index: 30; height: var(--topbar); background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { max-width: 1240px; height: 100%; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+    .brand svg { width: 26px; height: 26px; }
+    .brand .logo-dark { display: none; }
+    :root[data-theme="dark"] .brand .logo-light { display: none; }
+    :root[data-theme="dark"] .brand .logo-dark { display: block; }
+    .wordmark { font: 600 15px/1 var(--mono); letter-spacing: -.02em; }
+    .wordmark strong { color: var(--accent); font-weight: 700; }
+    .topbar-title { padding-left: 16px; border-left: 1px solid var(--border); color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+    .icon-button { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); color: var(--muted); }
+    .icon-button:hover { color: var(--ink); border-color: var(--strong-border); }
+    .icon-button .sun { display: none; }
+    :root[data-theme="dark"] .icon-button .sun { display: block; }
+    :root[data-theme="dark"] .icon-button .moon { display: none; }
+
+    /* Layout */
+    .shell { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; }
+    main { min-width: 0; max-width: 800px; padding-bottom: 96px; }
+    .toc { position: sticky; top: calc(var(--topbar) + 28px); align-self: start; max-height: calc(100dvh - var(--topbar) - 48px); overflow: auto; padding: 0 0 24px; scrollbar-width: thin; }
+    .toc-label { margin: 0 10px 8px; font-size: 12px; font-weight: 600; color: var(--subtle); letter-spacing: .04em; }
+    .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+    .toc a { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: var(--radius-small); color: var(--muted); text-decoration: none; font-size: 14px; line-height: 1.5; }
+    .toc a:hover { color: var(--ink); background: var(--surface-soft); }
+    .toc a.active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+    .toc .num { width: 20px; height: 20px; flex: none; display: inline-grid; place-items: center; font: 600 11px/1 var(--mono); border: 1px solid var(--strong-border); border-radius: var(--radius-label); color: var(--subtle); }
+    .toc li[data-done="true"] .num { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .toc .dot { width: 20px; display: inline-grid; place-items: center; flex: none; }
+    .toc .dot::before { content: ""; width: 5px; height: 5px; background: var(--strong-border); }
+    .toc a.active .dot::before { background: var(--accent); }
+    .progress { margin: 18px 10px 0; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+    .progress-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .progress-row strong { font: 600 12px var(--mono); color: var(--ink); }
+    .progress-bar { height: 4px; margin: 8px 0 6px; background: var(--surface-soft); border-radius: 1px; overflow: hidden; }
+    .progress-bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+    .text-button { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+
+    /* Hero */
+    .hero { padding: 56px 0 8px; }
+    .eyebrow { margin: 0 0 12px; font: 600 12px/1.4 var(--mono); color: var(--accent); letter-spacing: .06em; text-transform: uppercase; }
+    .hero h1 { margin: 0; font-size: clamp(28px, 4vw, 40px); font-weight: 760; letter-spacing: -.025em; line-height: 1.25; }
+    .hero .lead { margin: 16px 0 0; max-width: 660px; font-size: 16px; color: var(--muted); }
+    .user-callout { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    .user-callout p { margin: 0; flex: 1 1 320px; font-size: 14px; color: var(--muted); }
+    .user-callout strong { color: var(--ink); }
+
+    .address { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-soft); }
+    .address-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 14px; font-size: 13px; }
+    .badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-label); font-size: 12px; font-weight: 600; background: var(--surface); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+    body[data-custom-address="true"] .address .badge { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .address-item { display: flex; gap: 6px; min-width: 0; color: var(--muted); }
+    .address-item code { background: none; border: 0; padding: 0; color: var(--ink); font-size: 13px; }
+    .address-summary .text-button { margin-left: auto; font-size: 13px; }
+    .address-form { padding: 4px 14px 14px; border-top: 1px solid var(--border); }
+    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; }
+    .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .field input { width: 100%; height: 36px; padding: 6px 10px; border: 1px solid var(--strong-border); border-radius: var(--radius-small); background: var(--surface); font: 13px var(--mono); }
+    .field input[aria-invalid="true"] { border-color: #b4412f; }
+    .field .hint { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .field .error { margin: 4px 0 0; font-size: 12px; color: #b4412f; }
+    :root[data-theme="dark"] .field .error { color: #f0a493; }
+    :root[data-theme="dark"] .field input[aria-invalid="true"] { border-color: #f0a493; }
+    .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+    .form-actions .footnote { margin: 0 0 0 auto; font-size: 12px; color: var(--muted); }
+    .button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-small); border: 1px solid var(--strong-border); background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .button:hover { border-color: var(--accent); color: var(--ink); }
+    .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+
+    /* Sections */
+    .doc-section { padding-top: 64px; }
+    .section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+    .section-head h2 { margin: 0; font-size: 24px; font-weight: 720; flex: 1; min-width: 0; }
+    .step-no { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: var(--radius-label); background: var(--accent-soft); color: var(--accent); font: 700 13px/1 var(--mono); }
+    .doc-section[data-done="true"] .step-no { background: var(--accent); color: var(--on-accent); }
+    .done-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; cursor: pointer; user-select: none; }
+    .done-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+    .section-intro { margin: 10px 0 0; color: var(--muted); }
+    .doc-section h3 { margin: 32px 0 8px; font-size: 17px; font-weight: 700; }
+    .doc-section p { margin: 10px 0; }
+    .doc-section ul, .doc-section ol { padding-left: 22px; margin: 10px 0; }
+    .doc-section li { margin: 6px 0; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+
+    /* Definition lists and notes */
+    .def-list { margin: 16px 0; border-top: 1px solid var(--border); }
+    .def-list > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .def-list dt { font-weight: 700; font-size: 14px; }
+    .def-list dd { margin: 0; color: var(--muted); font-size: 14px; }
+    .def-list dt code { font-size: 12px; }
+    .note { margin: 16px 0; padding: 12px 16px; border-radius: var(--radius); background: var(--surface-blue); font-size: 14px; line-height: 1.7; }
+    .note strong { color: var(--ink); }
+
+    /* Flow diagram */
+    .flow { margin: 20px 0 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.25fr) auto minmax(0, 1fr); align-items: stretch; }
+    .flow-node { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+    .flow-node.server { border-color: var(--accent); background: var(--surface-blue); }
+    .flow-node b { display: block; font-size: 14px; }
+    .flow-node span { display: block; margin-top: 2px; font: 12px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+    .flow-arrow { display: grid; place-items: center; align-content: center; padding: 0 6px; color: var(--subtle); font-size: 11px; text-align: center; min-width: 44px; }
+    .flow-arrow i { font-style: normal; font: 14px var(--mono); color: var(--strong-border); }
+
+    /* Tables */
+    .table-wrap { margin: 16px 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; }
+    th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-soft); padding: 9px 12px; white-space: nowrap; }
+    td { padding: 10px 12px; border-top: 1px solid var(--border); vertical-align: top; }
+    td:first-child { white-space: nowrap; }
+    td code { font-size: 12px; }
+
+    /* Code blocks */
+    .code { margin: 16px 0; border: 1px solid var(--terminal-line); border-radius: var(--radius); background: var(--terminal); color: var(--terminal-ink); overflow: hidden; }
+    .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 4px 6px 4px 14px; background: var(--terminal-top); border-bottom: 1px solid var(--terminal-line); font: 12px/1.4 var(--mono); color: var(--terminal-muted); }
+    .code-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .copy-button { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--terminal-line); border-radius: var(--radius-small); background: transparent; color: var(--terminal-accent); font: 12px var(--sans); }
+    .copy-button:hover { background: #ffffff12; color: #fff; }
+    .copy-button[data-copied="true"] { color: #9fe0b9; border-color: #3b6b57; }
+    .code pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.7; tab-size: 4; scrollbar-color: var(--terminal-line) transparent; }
+    .code.prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .code .c { color: var(--terminal-muted); }
+    .code .v { color: var(--terminal-accent); border-bottom: 1px dotted #a8d0df80; }
+    body[data-custom-address="true"] .code .v { color: #f2d48f; border-bottom-color: #f2d48f80; }
+
+    /* Disclosures */
+    details.more { margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    details.more > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; border-radius: var(--radius); }
+    details.more > summary::-webkit-details-marker { display: none; }
+    details.more > summary:hover { background: var(--surface-soft); }
+    details.more > summary .chev { color: var(--subtle); transition: transform .15s; }
+    details.more[open] > summary .chev { transform: rotate(90deg); }
+    details.more > .more-body { padding: 2px 16px 12px 36px; font-size: 14px; }
+    details.more > .more-body > :first-child { margin-top: 4px; }
+    details.more .code { margin: 12px 0; }
+
+    /* Tooltip terms */
+    .term { position: relative; border-bottom: 1px dotted var(--subtle); cursor: help; }
+    .term:focus-visible { outline-offset: 1px; }
+    .tip { position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 25; width: max-content; max-width: min(300px, 80vw); padding: 8px 11px; border-radius: var(--radius-small); background: var(--ink); color: var(--page); font-size: 13px; font-weight: 400; line-height: 1.6; text-align: left; box-shadow: var(--shadow); transform: translateX(calc(-50% + var(--shift, 0px))); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; white-space: normal; }
+    .term:hover .tip, .term:focus .tip { opacity: 1; visibility: visible; }
+
+    /* FAQ */
+    .faq-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 18px 0 8px; }
+    .search { position: relative; flex: 1 1 240px; }
+    .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--subtle); }
+    .search input { width: 100%; height: 36px; padding: 6px 10px 6px 32px; border: 1px solid var(--strong-border); border-radius: var(--radius-small); background: var(--surface); font-size: 14px; }
+    .search input::placeholder { color: var(--subtle); }
+    .faq-list { border-top: 1px solid var(--border); }
+    .faq-item { border-bottom: 1px solid var(--border); }
+    .faq-item > summary { list-style: none; display: flex; align-items: baseline; gap: 10px; padding: 12px 4px; cursor: pointer; font-size: 15px; font-weight: 600; }
+    .faq-item > summary::-webkit-details-marker { display: none; }
+    .faq-item > summary:hover { color: var(--accent); }
+    .faq-item > summary .chev { align-self: center; color: var(--subtle); transition: transform .15s; }
+    .faq-item[open] > summary .chev { transform: rotate(90deg); }
+    .faq-body { padding: 0 4px 14px 28px; color: var(--muted); font-size: 14px; }
+    .faq-body p { margin: 0; }
+    .faq-empty { padding: 28px 4px; color: var(--muted); font-size: 14px; }
+
+    footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12px; color: var(--subtle); display: flex; flex-wrap: wrap; gap: 6px 18px; }
+    footer a { color: var(--muted); }
+    .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+    @media (max-width: 1040px) {
+      .shell { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      main { max-width: none; }
+      .toc { position: sticky; top: var(--topbar); z-index: 20; max-height: none; margin: 0 -24px; padding: 8px 24px; overflow-x: auto; overflow-y: hidden; background: color-mix(in srgb, var(--page) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); scrollbar-width: none; }
+      .toc-label, .progress { display: none; }
+      .toc ol { display: flex; gap: 4px; width: max-content; }
+      .toc a { padding: 4px 10px; font-size: 13px; white-space: nowrap; }
+      .toc .num, .toc .dot { display: none; }
+      html { scroll-padding-top: calc(var(--topbar) + 72px); }
+    }
+    @media (max-width: 720px) {
+      .topbar-inner { padding: 0 16px; gap: 10px; }
+      .topbar-title, .wordmark { display: none; }
+      .shell { padding: 0 16px; }
+      .toc { margin: 0 -16px; padding: 8px 16px; }
+      .hero { padding-top: 32px; }
+      .field-grid { grid-template-columns: minmax(0, 1fr); }
+      .flow { grid-template-columns: minmax(0, 1fr); }
+      .flow-arrow { padding: 4px 0; grid-auto-flow: column; gap: 8px; }
+      .flow-arrow i { transform: rotate(90deg); }
+      .def-list > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+      .section-head { flex-wrap: wrap; }
+      details.more > .more-body { padding-left: 16px; }
+      .form-actions .footnote { margin-left: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    }
+    @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+    @media print {
+      .topbar, .toc, .address, .copy-button, .faq-tools, .done-toggle { display: none !important; }
+      .shell { display: block; }
+      .code { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#content">跳到正文</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="https://github.com/easysoft/zentao-cli" aria-label="ZenTao CLI 项目主页">
+        <svg class="logo-light" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><path fill="#0B3A59" transform="scale(6.25)" d="M6 1h4v1H6z M4 2h8v1H4z M3 3h10v1H3z M2 4h2v1H2z M9 4h5v1H9z M2 5h1v1H2z M4 5h2v1H4z M10 5h4v1h-4z M1 6h5v1H1z M11 6h4v1h-4z M1 7h4v1H1z M6 7h4v1H6z M13 7h2v1h-2z M1 8h3v1H1z M5 8h3v1H5z M10 8h5v1h-5z M1 9h3v1H1z M5 9h2v1H5z M8 9h1v1H8z M11 9h4v1h-4z M2 10h2v1H2z M5 10h5v1H5z M11 10h3v1h-3z M2 11h2v1H2z M6 11h3v1H6z M11 11h3v1h-3z M3 12h2v1H3z M10 12h3v1h-3z M4 13h8v1H4z M6 14h4v1H6z"></path></svg>
+        <svg class="logo-dark" viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true"><defs><linearGradient id="logo-reverse-blue" x1="14" y1="8" x2="86" y2="94" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#D8EAF0"></stop><stop offset=".35" stop-color="#91B9CB"></stop><stop offset=".72" stop-color="#5B91AA"></stop><stop offset="1" stop-color="#367DA3"></stop></linearGradient></defs><path fill="url(#logo-reverse-blue)" transform="scale(6.25)" d="M6 1h4v1H6z M4 2h8v1H4z M3 3h10v1H3z M2 4h2v1H2z M9 4h5v1H9z M2 5h1v1H2z M4 5h2v1H4z M10 5h4v1h-4z M1 6h5v1H1z M11 6h4v1h-4z M1 7h4v1H1z M6 7h4v1H6z M13 7h2v1h-2z M1 8h3v1H1z M5 8h3v1H5z M10 8h5v1h-5z M1 9h3v1H1z M5 9h2v1H5z M8 9h1v1H8z M11 9h4v1h-4z M2 10h2v1H2z M5 10h5v1H5z M11 10h3v1h-3z M2 11h2v1H2z M6 11h3v1H6z M11 11h3v1h-3z M3 12h2v1H3z M10 12h3v1h-3z M4 13h8v1H4z M6 14h4v1H6z"></path></svg>
+        <span class="wordmark">ZenTao <strong>CLI</strong></span>
+      </a>
+      <span class="topbar-title">MCP 服务部署指南</span>
+      <div class="topbar-actions">
+        <button class="icon-button" type="button" id="theme-toggle" aria-label="切换浅色或深色主题">
+          <svg class="icon moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path></svg>
+          <svg class="icon sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"></circle><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="toc" aria-label="本页目录">
+      <p class="toc-label">本页内容</p>
+      <ol>
+        <li><a href="#a-overview"><span class="dot"></span>服务概览</a></li>
+        <li data-step-nav="1"><a href="#a-install"><span class="num">1</span>安装并试运行</a></li>
+        <li data-step-nav="2"><a href="#a-systemd"><span class="num">2</span>配置常驻运行</a></li>
+        <li data-step-nav="3"><a href="#a-proxy"><span class="num">3</span>HTTPS 反向代理</a></li>
+        <li data-step-nav="4"><a href="#a-verify"><span class="num">4</span>验证并发布</a></li>
+        <li data-step-nav="5"><a href="#a-maintain"><span class="num">5</span>升级与维护</a></li>
+        <li><a href="#faq"><span class="dot"></span>常见问题</a></li>
+      </ol>
+      <div class="progress">
+        <div class="progress-row"><span>部署进度</span><strong id="progress-text">0 / 5</strong></div>
+        <div class="progress-bar" aria-hidden="true"><span id="progress-bar"></span></div>
+        <button class="text-button" type="button" id="progress-reset">重置进度</button>
+      </div>
+    </nav>
+
+    <main id="content">
+      <section class="hero" aria-labelledby="page-title">
+        <p class="eyebrow">ZenTao CLI · 远程 MCP 服务</p>
+        <h1 id="page-title">禅道 MCP 服务部署指南</h1>
+        <p class="lead">管理员部署一次，禅道用户在自己的 Agent 中填写服务地址和个人 Token 即可使用。服务不保存账号、密码或 Token，每个请求都按用户本人在禅道中的权限执行。</p>
+
+        <div class="user-callout" id="u-start">
+          <p><strong>禅道用户不需要阅读本页。</strong>打开管理员提供的接入页面，按提示获取 Token 并完成 Agent 配置，本机无需安装软件。</p>
+          <a class="button primary" data-href="start" href="https://mcp.example.com/start" target="_blank" rel="noreferrer">打开接入页面
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3 6 10M11 9v4H3V5h4" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg></a>
+          <a class="button" href="https://github.com/easysoft/zentao-cli/blob/main/docs/mcp-user-guide.md" target="_blank" rel="noreferrer">用户接入指南</a>
+        </div>
+
+        <div class="address" id="address">
+          <div class="address-summary">
+            <span class="badge" id="address-badge">示例地址</span>
+            <span class="address-item">MCP 服务 <code data-var="base">https://mcp.example.com</code></span>
+            <span class="address-item">禅道 <code data-var="site">https://zentao.example.com</code></span>
+            <button class="text-button" type="button" id="address-edit" aria-expanded="false" aria-controls="address-form">填写公司地址</button>
+          </div>
+          <form class="address-form" id="address-form" hidden novalidate>
+            <div class="field-grid">
+              <div class="field">
+                <label for="addr-base">MCP 服务地址</label>
+                <input id="addr-base" name="base" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://mcp.example.com" aria-describedby="addr-base-hint addr-base-error">
+                <p class="hint" id="addr-base-hint">对外的 HTTPS 根地址，可以带路径前缀，不需要写 <code>/mcp</code></p>
+                <p class="error" id="addr-base-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="addr-site">禅道地址</label>
+                <input id="addr-site" name="site" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://zentao.example.com" aria-describedby="addr-site-hint addr-site-error">
+                <p class="hint" id="addr-site-hint">禅道部署在子目录时保留子目录，例如 <code>/zentao</code></p>
+                <p class="error" id="addr-site-error" hidden></p>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button class="button primary" type="submit">应用到本页</button>
+              <button class="button" type="button" id="address-reset">恢复示例地址</button>
+              <p class="footnote">地址只保存在当前浏览器，用于替换页面中的示例。</p>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="doc-section" id="a-overview" aria-labelledby="a-overview-title">
+        <div class="section-head"><h2 id="a-overview-title">服务概览</h2></div>
+        <div class="flow" role="img" aria-label="请求链路：Agent 通过 HTTPS 访问反向代理，代理通过 HTTP 转发给 zentao mcp-server，服务调用禅道 API v2">
+          <div class="flow-node"><b>Agent</b><span>携带用户 Token</span></div>
+          <div class="flow-arrow"><i>→</i>HTTPS</div>
+          <div class="flow-node"><b>反向代理</b><span>Nginx 等</span></div>
+          <div class="flow-arrow"><i>→</i>HTTP</div>
+          <div class="flow-node server"><b>zentao mcp-server</b><span>127.0.0.1:9090</span></div>
+          <div class="flow-arrow"><i>→</i></div>
+          <div class="flow-node"><b>禅道 API v2</b><span data-var="site">https://zentao.example.com</span></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>地址</th><th>用途</th></tr></thead>
+            <tbody>
+              <tr><td><code data-var="site">https://zentao.example.com</code></td><td>禅道站点地址；部署在子目录时保留子目录</td></tr>
+              <tr><td><code data-var="mcp">https://mcp.example.com/mcp</code></td><td>MCP 服务地址，用户在 Agent 中配置，必须包含 <code>/mcp</code></td></tr>
+              <tr><td><code data-var="start">https://mcp.example.com/start</code></td><td>用户接入页面，用于获取 Token 和复制接入说明</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small">在页面顶部填写公司地址后，下面所有命令和配置会随之替换。</p>
+      </section>
+
+      <section class="doc-section" id="a-install" data-step="1" aria-labelledby="a-install-title">
+        <div class="section-head"><span class="step-no">1</span><h2 id="a-install-title">安装并试运行</h2><label class="done-toggle"><input type="checkbox" class="step-check" value="1">已完成</label></div>
+        <p class="section-intro">部署前确认：</p>
+        <dl class="def-list">
+          <div><dt>运行环境</dt><dd>服务器能访问禅道站点，安装了 Node.js 18.14.1 或更新版本，也可以使用 Bun。</dd></div>
+          <div><dt>用户网络</dt><dd>用户的 Agent 能访问服务对外的 HTTPS 地址。部署在内网时，运行在厂商云端的 Agent 无法访问。</dd></div>
+          <div><dt>禅道证书</dt><dd>禅道使用自签名或内部 CA 证书时，服务连接禅道会报 <code>E5002</code>。用环境变量 <code>NODE_EXTRA_CA_CERTS</code> 指定 CA 证书文件；临时方案是加全局选项 <code>--insecure</code>。</dd></div>
+        </dl>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>npm install -g zentao-cli
+zentao mcp-server <span class="v" data-var="site">https://zentao.example.com</span></code></pre></div>
+        <p>服务默认在前台监听 <code>127.0.0.1:9090</code>。服务器上不需要执行 <code>zentao login</code>，也不需要管理员账号或共享 Token。另开一个终端检查进程：</p>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>curl http://127.0.0.1:9090/healthz   <span class="c"># {"status":"ok"}</span></code></pre></div>
+        <p class="muted small">这个检查不连接禅道，也不验证 Token。</p>
+
+        <h3>启动参数</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>参数</th><th>默认值</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>[url]</code> 或 <code>--url</code></td><td><code>ZENTAO_URL</code></td><td>固定连接的禅道站点。位置参数和 <code>--url</code> 只能用一个</td></tr>
+              <tr><td><code>--host</code></td><td><code>127.0.0.1</code></td><td>监听地址。容器内运行时按需使用 <code>0.0.0.0</code></td></tr>
+              <tr><td><code>--port</code></td><td><code>9090</code></td><td>监听端口</td></tr>
+              <tr><td><code>--read-only</code></td><td>关闭</td><td>只开放查询操作</td></tr>
+              <tr><td><code>--modules</code></td><td>全部模块</td><td>只开放指定模块，用逗号分隔，例如 <code>product,story,task,bug</code></td></tr>
+              <tr><td><code>--split-tools</code></td><td>关闭</td><td>每个模块拆成 <code>_read</code> 和 <code>_write</code> 两个工具，便于分别授权</td></tr>
+              <tr><td>全局 <code>--timeout</code></td><td><code>10000</code></td><td>访问禅道的单次请求超时，毫秒</td></tr>
+              <tr><td>全局 <code>--insecure</code></td><td>关闭</td><td>跳过禅道站点的 TLS 证书验证</td></tr>
+              <tr><td>全局 <code>--assistant</code></td><td><code>AI &lt;zentao-cli VERSION, mcp: http&gt;</code></td><td>服务默认操作来源标记；空字符串关闭，工具的 <code>assistant</code> 参数可逐次覆盖</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note"><strong>全局选项必须写在 <code>mcp-server</code> 之前。</strong>参数在启动时确定，修改后需要重启。</div>
+        <div class="code"><div class="code-head"><span>bash · 例：只读开放四个模块，超时 20 秒</span></div><pre><code>zentao --timeout 20000 mcp-server <span class="v" data-var="site">https://zentao.example.com</span> \
+  --read-only --modules product,story,task,bug</code></pre></div>
+        <p>HTTP MCP 不读取本地 profile。启动时的标记也用于接入页面获取 Token；业务工具可逐次覆盖，匿名服务配置探测不携带标记。详见<a href="mcp-user-guide.md#操作来源标记">操作来源标记</a>。</p>
+      </section>
+
+      <section class="doc-section" id="a-systemd" data-step="2" aria-labelledby="a-systemd-title">
+        <div class="section-head"><span class="step-no">2</span><h2 id="a-systemd-title">配置常驻运行</h2><label class="done-toggle"><input type="checkbox" class="step-check" value="2">已完成</label></div>
+        <p class="section-intro">以 Linux systemd 为例。先结束前台进程，创建服务账号，并用 <code>command -v zentao</code> 确认可执行文件路径：</p>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>sudo useradd --system --no-create-home --shell /usr/sbin/nologin zentao-mcp</code></pre></div>
+        <p><code>ExecStart</code> 中的路径改为实际路径，启动参数按第 1 步追加。<code>PATH</code> 需要包含 Node.js 所在目录；装在个人目录（如 nvm）的 Node.js 服务账号通常无法访问，应改为系统级安装。</p>
+        <div class="code"><div class="code-head"><span>ini · /etc/systemd/system/zentao-mcp.service</span></div><pre><code>[Unit]
+Description=ZenTao MCP Server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=zentao-mcp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/zentao mcp-server <span class="v" data-var="site">https://zentao.example.com</span> --host 127.0.0.1 --port 9090
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target</code></pre></div>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now zentao-mcp
+sudo journalctl -u zentao-mcp -n 50 --no-pager</code></pre></div>
+        <p>日志每个请求一行，例如 <code>[mcp-http] POST /mcp 200 812ms</code>。日志不记录 Token 和用户身份，按用户审计请使用禅道的操作记录。</p>
+      </section>
+
+      <section class="doc-section" id="a-proxy" data-step="3" aria-labelledby="a-proxy-title">
+        <div class="section-head"><span class="step-no">3</span><h2 id="a-proxy-title">配置 HTTPS 反向代理</h2><label class="done-toggle"><input type="checkbox" class="step-check" value="3">已完成</label></div>
+        <p class="section-intro">MCP 进程只监听本机，由反向代理对外提供 HTTPS，并转发 <code>/mcp</code>、<code>/start</code> 和 <code>/start/token</code> 三个路径。</p>
+        <div class="code"><div class="code-head"><span>nginx · 同机部署示例</span></div><pre><code><span class="c"># Place limit_req_zone in the http block.</span>
+limit_req_zone $binary_remote_addr zone=zentao_mcp_token:10m rate=10r/m;
+
+server {
+    listen 80;
+    server_name <span class="v" data-var="host">mcp.example.com</span>;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name <span class="v" data-var="host">mcp.example.com</span>;
+    ssl_certificate /etc/nginx/tls/<span class="v" data-var="host">mcp.example.com</span>.crt;
+    ssl_certificate_key /etc/nginx/tls/<span class="v" data-var="host">mcp.example.com</span>.key;
+
+    location = /mcp {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 65s;
+        client_max_body_size 1m;
+    }
+
+    location = /start/token {
+        limit_req zone=zentao_mcp_token burst=5 nodelay;
+        limit_req_status 429;
+        error_page 429 = @zentao_mcp_busy;
+        proxy_pass http://127.0.0.1:9090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_read_timeout 65s;
+        client_max_body_size 16k;
+    }
+
+    <span class="c"># Lets the /start page show its "busy" message.</span>
+    location @zentao_mcp_busy {
+        default_type application/json;
+        return 429 '{"errorCode":"busy"}';
+    }
+
+    location ~ ^/start/?$ {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+    }
+}</code></pre></div>
+        <p>修改示例时注意：</p>
+        <dl class="def-list">
+          <div><dt>请求头</dt><dd>保留客户端的 <code>token</code> 和 <code>Authorization</code> 头。接入页面还依赖原始的 <code>Host</code>、<code>Origin</code> 和 <code>X-Zentao-Start</code> 头，不要改写。</dd></div>
+          <div><dt>凭据</dt><dd>不要在代理层写死 Token，也不要记录认证头、请求体或响应体，<code>/start/token</code> 中包含密码和 Token。</dd></div>
+          <div><dt>限流</dt><dd><code>/start/token</code> 会用提交的账号密码登录禅道，需要按 IP 限流，防止被用于猜测密码。</dd></div>
+          <div><dt>超时</dt><dd><code>/mcp</code> 以 <span class="term" tabindex="0">SSE<span class="tip" role="tooltip">Server-Sent Events，服务端以文本流逐段返回数据。代理开启缓冲时，结果会被攒到最后才发出，因此需要关闭缓冲。</span></span> 流返回，需要关闭缓冲。<code>proxy_read_timeout</code> 应大于 60 秒和 <code>--timeout</code> 中的较大值。</dd></div>
+        </dl>
+        <details class="more">
+          <summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>挂在已有域名的子路径下</summary>
+          <div class="more-body">
+            <p>例如 <code>https://tools.example.com/zentao-mcp/</code>。应转发整个前缀并去掉前缀，不要只转发 <code>/mcp</code>：</p>
+            <div class="code"><div class="code-head"><span>nginx</span></div><pre><code>location /zentao-mcp/ {
+    proxy_pass http://127.0.0.1:9090/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 65s;
+    client_max_body_size 1m;
+}</code></pre></div>
+            <p>此时 MCP 地址为 <code>.../zentao-mcp/mcp</code>，接入页面为 <code>.../zentao-mcp/start</code>。需要限流时，为 <code>/zentao-mcp/start/token</code> 单独添加 <code>location</code>。</p>
+          </div>
+        </details>
+        <details class="more">
+          <summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>多个禅道站点或多个实例</summary>
+          <div class="more-body">
+            <p>每个禅道站点运行一个实例，使用不同端口。同一站点多实例负载均衡时，<code>/mcp</code> 可以分发到任意实例，但 <code>/start</code> 和 <code>/start/token</code> 必须到达同一实例，请开启会话保持（例如 <code>ip_hash</code>）。</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="doc-section" id="a-verify" data-step="4" aria-labelledby="a-verify-title">
+        <div class="section-head"><span class="step-no">4</span><h2 id="a-verify-title">验证并发布</h2><label class="done-toggle"><input type="checkbox" class="step-check" value="4">已完成</label></div>
+        <p class="section-intro">用一位普通用户的 Token 从外部网络调用一次只读工具（<code>read -rs</code> 避免 Token 留在 Shell 历史中）：</p>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>read -rs ZENTAO_TOKEN
+curl -sS <span class="v" data-var="mcp">https://mcp.example.com/mcp</span> \
+  -H "token: $ZENTAO_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"zentao_product","arguments":{"action":"list","pick":"id,name","recPerPage":5}}}'</code></pre></div>
+        <p>响应的 <code>data:</code> 行中有 <code>structuredContent.data</code> 表示成功；有 <code>"isError":true</code> 时，按 <code>structuredContent.error.code</code> 查<a href="#faq">常见问题</a>。没有开放产品模块时换成已开放的模块；使用 <code>--split-tools</code> 时工具名为 <code>zentao_product_read</code>。</p>
+        <p>然后在浏览器打开 <a data-href="start" href="https://mcp.example.com/start" target="_blank" rel="noreferrer"><span data-var="start">https://mcp.example.com/start</span></a>，确认禅道地址正确并能获取 Token；再按接入页面的提示在一个 Agent 中完成一次查询。</p>
+
+        <h3>向用户发布</h3>
+        <p>验证通过后，把下面的通知发给用户。先在<a href="#address">页面顶部</a>填写公司地址，模板会自动替换。</p>
+        <div class="code prose"><div class="code-head"><span>通知模板</span></div><pre><code>禅道 MCP 服务已开通：
+
+用户接入页面：<span class="v" data-var="start">https://mcp.example.com/start</span>（推荐，按页面提示完成配置）
+MCP 地址：<span class="v" data-var="mcp">https://mcp.example.com/mcp</span>
+禅道地址：<span class="v" data-var="site">https://zentao.example.com</span>
+连接方式：Streamable HTTP
+认证方式：请求头 token，值为你自己的禅道 Token
+网络要求：请填写是否需要公司内网或 VPN
+开放功能：请填写实际开放的模块，以及是否只读
+接入指南：https://github.com/easysoft/zentao-cli/blob/main/docs/mcp-user-guide.md</code></pre></div>
+        <p class="muted small">没有开放产品模块时，请在通知中给出可用的验证问题。用户无法访问 GitHub 时，可将用户接入指南发布到内部文档。</p>
+      </section>
+
+      <section class="doc-section" id="a-maintain" data-step="5" aria-labelledby="a-maintain-title">
+        <div class="section-head"><span class="step-no">5</span><h2 id="a-maintain-title">升级与维护</h2><label class="done-toggle"><input type="checkbox" class="step-check" value="5">已完成</label></div>
+        <div class="code"><div class="code-head"><span>bash</span></div><pre><code>npm install -g zentao-cli@&lt;版本号&gt;
+sudo systemctl restart zentao-mcp
+curl http://127.0.0.1:9090/healthz</code></pre></div>
+        <p>升级或修改参数后，重复<a href="#a-verify">第 4 步</a>的只读调用。重启时，未完成的请求最多等待 5 秒后取消，已发出的写入可能已经生效；用户需要刷新已打开的接入页面。用户的 Token 失效由用户自行更新，管理员无需操作。</p>
+      </section>
+
+      <section class="doc-section" id="faq" aria-labelledby="faq-title">
+        <div class="section-head"><h2 id="faq-title">常见问题</h2></div>
+        <div class="faq-tools">
+          <label class="search">
+            <span class="sr-only">搜索常见问题</span>
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>
+            <input type="search" id="faq-search" placeholder="搜索现象或错误码，例如 401、E1004" autocomplete="off">
+          </label>
+        </div>
+        <div class="faq-list" id="faq-list">
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>无法连接，或返回 HTTP 502</summary><div class="faq-body"><p>确认使用了完整的 <code>/mcp</code> 地址，检查 Agent 所在环境的内网、VPN 和代理；仍失败时检查服务进程和反向代理。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>返回 HTTP 401</summary><div class="faq-body"><p>认证头缺失、带多余空白，或同时配置了 <code>token</code> 和 <code>Authorization</code>；地址带 <code>?</code> 查询参数也会返回 401。客户端配置正确时，检查代理是否转发了认证头。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>返回 HTTP 405，或 /sse 返回 404</summary><div class="faq-body"><p>在客户端中选择 Streamable HTTP 并使用 <code>/mcp</code> 地址。浏览器直接打开 <code>/mcp</code> 返回 405 属于正常现象。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>返回 HTTP 504，或执行中断开</summary><div class="faq-body"><p>调用超过执行时限。写入操作先查询是否已生效；经常出现时调大 <code>--timeout</code> 和代理的 <code>proxy_read_timeout</code>。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>工具返回 E1004</summary><div class="faq-body"><p>Token 无效或已失效，用户从对应的禅道站点重新获取。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>工具返回 E2006，或看不到某些工具</summary><div class="faq-body"><p>遇到 E2006 时检查账号的禅道权限。工具或动作缺失时，检查站点版本及 <code>--modules</code>、<code>--read-only</code> 设置。<code>zentao_action_help</code> 会列出动作的最低版本。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>工具返回 E5001 或 E5002</summary><div class="faq-body"><p><code>E5001</code> 是服务访问禅道超时，检查网络或调大 <code>--timeout</code>；<code>E5002</code> 是禅道证书验证失败，见<a href="#a-install">第 1 步</a>的证书说明。</p></div></details>
+          <details class="faq-item"><summary><svg class="icon chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg>接入页面提示请求来源不正确</summary><div class="faq-body"><p>服务已重启，用户刷新页面即可；仍出现时，检查代理是否保留了 <code>Host</code>、<code>Origin</code>、<code>X-Zentao-Start</code> 头，以及多实例的会话保持。</p></div></details>
+        </div>
+        <p class="faq-empty" id="faq-empty" hidden>没有匹配的问题。<button class="text-button" type="button" id="faq-clear">清除搜索</button></p>
+        <p class="muted small">更多现象、接入页面提示和错误码见<a href="https://github.com/easysoft/zentao-cli/blob/main/docs/errors.md#http-mcp-排查" target="_blank" rel="noreferrer">错误排查手册</a>；接口列表和请求限制见<a href="https://github.com/easysoft/zentao-cli/blob/main/docs/implementation.md#http-mcp-的请求隔离" target="_blank" rel="noreferrer">实现说明</a>。</p>
+      </section>
+
+      <footer>
+        <span>内容与 <a href="https://github.com/easysoft/zentao-cli/blob/main/docs/mcp-server.md" target="_blank" rel="noreferrer">docs/mcp-server.md</a> 保持一致</span>
+        <span>个人电脑使用 CLI 或本地 stdio MCP，见 <a href="https://github.com/easysoft/zentao-cli/blob/main/docs/use-zentao-in-agents.md" target="_blank" rel="noreferrer">在 Agents 中使用禅道</a></span>
+      </footer>
+    </main>
+  </div>
+  <p class="live" id="live" aria-live="polite"></p>
+
+  <script>
+    (function () {
+      "use strict";
+      var $ = function (selector, root) { return (root || document).querySelector(selector); };
+      var $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
+      var store = {
+        get: function (key) { try { return localStorage.getItem(key); } catch (error) { return null; } },
+        set: function (key, value) { try { localStorage.setItem(key, value); } catch (error) { /* storage unavailable */ } },
+        remove: function (key) { try { localStorage.removeItem(key); } catch (error) { /* storage unavailable */ } }
+      };
+      var KEYS = { theme: "zentao-site-theme", address: "zentao-mcp-guide-address", steps: "zentao-mcp-guide-progress" };
+      var DEFAULTS = { base: "https://mcp.example.com", site: "https://zentao.example.com" };
+      var root = document.documentElement;
+      var body = document.body;
+      var live = $("#live");
+      var announce = function (text) { live.textContent = ""; setTimeout(function () { live.textContent = text; }, 30); };
+
+      /* Theme */
+      $("#theme-toggle").addEventListener("click", function () {
+        var next = root.dataset.theme === "dark" ? "light" : "dark";
+        root.dataset.theme = next;
+        store.set(KEYS.theme, next);
+      });
+      matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (event) {
+        var saved = store.get(KEYS.theme);
+        if (saved !== "light" && saved !== "dark") root.dataset.theme = event.matches ? "dark" : "light";
+      });
+
+      /* Addresses */
+      function normalize(value, stripEndpoint) {
+        value = value.trim();
+        if (!value) return { value: "" };
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = "https://" + value;
+        var url;
+        try { url = new URL(value); } catch (error) { return { error: "地址格式不正确" }; }
+        if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "请使用 http:// 或 https:// 地址" };
+        if (url.username || url.password || url.search || url.hash) return { error: "地址不能包含账号、查询参数或 # 片段" };
+        var path = url.pathname.replace(/\/+$/, "");
+        if (stripEndpoint) path = path.replace(/\/(mcp|start)$/i, "");
+        return { value: url.origin + path };
+      }
+      function loadAddress() {
+        var params = new URLSearchParams(location.search);
+        var fromParams = { base: normalize(params.get("mcp") || "", true).value, site: normalize(params.get("zentao") || "", false).value };
+        if (fromParams.base || fromParams.site) {
+          var merged = { base: fromParams.base || DEFAULTS.base, site: fromParams.site || DEFAULTS.site };
+          store.set(KEYS.address, JSON.stringify(merged));
+          return merged;
+        }
+        try {
+          var saved = JSON.parse(store.get(KEYS.address) || "null");
+          if (saved && saved.base && saved.site) return saved;
+        } catch (error) { /* ignore malformed storage */ }
+        return { base: DEFAULTS.base, site: DEFAULTS.site };
+      }
+      var address = loadAddress();
+      function applyAddress() {
+        var custom = address.base !== DEFAULTS.base || address.site !== DEFAULTS.site;
+        var host = new URL(address.base).host;
+        var values = { base: address.base, site: address.site, mcp: address.base + "/mcp", start: address.base + "/start", host: host };
+        $$("[data-var]").forEach(function (element) { element.textContent = values[element.dataset.var]; });
+        $$("[data-href]").forEach(function (element) { element.href = values[element.dataset.href]; });
+        body.dataset.customAddress = String(custom);
+        $("#address-badge").textContent = custom ? "公司地址" : "示例地址";
+        $("#address-edit").textContent = custom ? "修改地址" : "填写公司地址";
+        $("#addr-base").value = custom ? address.base : "";
+        $("#addr-site").value = custom ? address.site : "";
+      }
+      var form = $("#address-form");
+      var editButton = $("#address-edit");
+      function toggleForm(open) {
+        form.hidden = !open;
+        editButton.setAttribute("aria-expanded", String(open));
+        if (open) $("#addr-base").focus();
+      }
+      editButton.addEventListener("click", function () { toggleForm(form.hidden); });
+      function showError(field, message) {
+        var input = $("#addr-" + field);
+        var error = $("#addr-" + field + "-error");
+        input.setAttribute("aria-invalid", String(Boolean(message)));
+        error.hidden = !message;
+        error.textContent = message || "";
+      }
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var base = normalize($("#addr-base").value, true);
+        var site = normalize($("#addr-site").value, false);
+        showError("base", base.error);
+        showError("site", site.error);
+        if (base.error || site.error) return;
+        address = { base: base.value || DEFAULTS.base, site: site.value || DEFAULTS.site };
+        store.set(KEYS.address, JSON.stringify(address));
+        applyAddress();
+        toggleForm(false);
+        announce("已将页面中的示例替换为公司地址");
+      });
+      $("#address-reset").addEventListener("click", function () {
+        address = { base: DEFAULTS.base, site: DEFAULTS.site };
+        store.remove(KEYS.address);
+        showError("base", "");
+        showError("site", "");
+        applyAddress();
+        toggleForm(false);
+        announce("已恢复示例地址");
+      });
+
+      /* Copy */
+      function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(text).then(function () { return true; }, fallbackCopy.bind(null, text));
+        }
+        return Promise.resolve(fallbackCopy(text));
+      }
+      function fallbackCopy(text) {
+        var area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        var ok = false;
+        try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+        area.remove();
+        return ok;
+      }
+      function selectText(element) {
+        var range = document.createRange();
+        range.selectNodeContents(element);
+        var selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      function flash(button, ok, source) {
+        var label = button.dataset.label || button.textContent;
+        button.dataset.label = label;
+        if (!ok && source) selectText(source);
+        button.textContent = ok ? "已复制" : (source ? "已选中，按 ⌘/Ctrl+C" : "复制失败");
+        button.dataset.copied = String(ok);
+        announce(ok ? "已复制到剪贴板" : (source ? "无法自动复制，已选中文本，请按 Command 或 Ctrl 加 C 复制" : "复制失败，请手动选择文本"));
+        clearTimeout(button._timer);
+        button._timer = setTimeout(function () { button.textContent = label; button.dataset.copied = "false"; }, ok ? 1600 : 3200);
+      }
+      $$(".code").forEach(function (block) {
+        var head = $(".code-head", block);
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "copy-button";
+        button.textContent = "复制";
+        button.setAttribute("aria-label", "复制代码：" + head.textContent.trim());
+        head.appendChild(button);
+        button.addEventListener("click", function () {
+          var source = $("code", block);
+          copyText(source.textContent).then(function (ok) { flash(button, ok, source); });
+        });
+      });
+
+      /* Deployment progress */
+      var checks = $$(".step-check");
+      var done = [];
+      try { done = JSON.parse(store.get(KEYS.steps) || "[]"); } catch (error) { done = []; }
+      if (!Array.isArray(done)) done = [];
+      done = done.filter(function (value) { return checks.some(function (check) { return check.value === value; }); });
+      function renderProgress() {
+        checks.forEach(function (check) {
+          var isDone = done.indexOf(check.value) !== -1;
+          check.checked = isDone;
+          check.closest(".doc-section").dataset.done = String(isDone);
+          var nav = $('[data-step-nav="' + check.value + '"]');
+          if (nav) nav.dataset.done = String(isDone);
+        });
+        $("#progress-text").textContent = done.length + " / " + checks.length;
+        $("#progress-bar").style.width = (done.length / checks.length * 100) + "%";
+      }
+      checks.forEach(function (check) {
+        check.addEventListener("change", function () {
+          done = done.filter(function (value) { return value !== check.value; });
+          if (check.checked) done.push(check.value);
+          store.set(KEYS.steps, JSON.stringify(done));
+          renderProgress();
+        });
+      });
+      $("#progress-reset").addEventListener("click", function () {
+        done = [];
+        store.remove(KEYS.steps);
+        renderProgress();
+        announce("已重置部署进度");
+      });
+
+      /* FAQ filter */
+      var faqItems = $$(".faq-item");
+      var faqSearch = $("#faq-search");
+      function filterFaq() {
+        var query = faqSearch.value.trim().toLowerCase();
+        var matches = faqItems.filter(function (item) {
+          var ok = !query || item.textContent.toLowerCase().indexOf(query) !== -1;
+          item.hidden = !ok;
+          return ok;
+        });
+        if (query && matches.length <= 2) matches.forEach(function (item) { item.open = true; });
+        $("#faq-empty").hidden = matches.length > 0;
+      }
+      faqSearch.addEventListener("input", filterFaq);
+      $("#faq-clear").addEventListener("click", function () {
+        faqSearch.value = "";
+        filterFaq();
+        faqSearch.focus();
+      });
+
+      /* Tooltips stay inside the viewport */
+      $$(".term").forEach(function (term) {
+        var tip = $(".tip", term);
+        var place = function () {
+          tip.style.setProperty("--shift", "0px");
+          var rect = tip.getBoundingClientRect();
+          var shift = rect.left < 12 ? 12 - rect.left : rect.right > innerWidth - 12 ? innerWidth - 12 - rect.right : 0;
+          tip.style.setProperty("--shift", shift + "px");
+        };
+        term.addEventListener("mouseenter", place);
+        term.addEventListener("focus", place);
+        term.addEventListener("keydown", function (event) { if (event.key === "Escape") term.blur(); });
+      });
+
+      /* Scroll spy */
+      var activeId = null;
+      var spyQueued = false;
+      var tocLinks = $$(".toc a");
+      var sections = $$("main .doc-section");
+      function setActive(id) {
+        if (id === activeId) return;
+        activeId = id;
+        if (!id && matchMedia("(max-width: 1040px)").matches) $(".toc").scrollTo({ left: 0, behavior: "smooth" });
+        tocLinks.forEach(function (link) {
+          var active = link.getAttribute("href") === "#" + id;
+          link.classList.toggle("active", active);
+          if (active && matchMedia("(max-width: 1040px)").matches) {
+            $(".toc").scrollTo({ left: link.offsetLeft - 24, behavior: "smooth" });
+          }
+        });
+      }
+      function updateSpy() {
+        spyQueued = false;
+        var current = null;
+        sections.forEach(function (section) {
+          if (section.getBoundingClientRect().top <= 120) current = section;
+        });
+        if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) current = sections[sections.length - 1];
+        setActive(current ? current.id : null);
+      }
+      addEventListener("scroll", function () {
+        if (!spyQueued) { spyQueued = true; requestAnimationFrame(updateSpy); }
+      }, { passive: true });
+      addEventListener("resize", function () { activeId = undefined; updateSpy(); });
+
+      /* Initial state */
+      applyAddress();
+      renderProgress();
+      filterFaq();
+      updateSpy();
+    })();
+  </script>
+</body>
+</html>

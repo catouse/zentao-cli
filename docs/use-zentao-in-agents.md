@@ -2,12 +2,15 @@
 
 你是否希望在 AI Agents 中使用禅道？没问题，可以通过安装禅道 CLI 技能来实现。CLI 技能会利用 [zentao-cli](https://github.com/easysoft/zentao-cli) 工具来访问和操作禅道数据。
 
+如果公司管理员已经统一部署了 `zentao mcp-server`，你只需用服务地址和自己的禅道 Token 配置 Agent，无需安装 CLI 或技能。请直接阅读[在 Agent 中接入禅道 MCP 服务](mcp-user-guide.md)，优先让 Agent 协助完成配置。下文介绍在个人环境中安装和使用 CLI 技能。
+
 关于 zentao-cli 的主要特性，请参考 [README](../README.md#主要特性)。
 
 ## 支持的 Agents 工具
 
 支持在所有支持技能或 MCP 的 Agents 工具中使用，下面以上手难度从易到难列举可以使用的工具：
 
+- [WorkBuddy](#workbuddy)，可通过「禅道MCP」连接器直接登录
 - Cherry Studio，可配置国内模型 API，智能体能力稍弱
 - Cursor，可免费使用，推荐新手使用
 - VS Code Copilot，可免费试用，推荐
@@ -19,6 +22,54 @@
 - OpenCode，可配置国内模型 API，推荐开发者使用
 - Claude Code，可配置国内模型 API，推荐开发者使用
 - Codex CLI，可配置国内模型 API
+
+## WorkBuddy
+
+WorkBuddy 5.0 及以上版本可通过「禅道MCP」连接器独立登录，无需手动安装 CLI。
+
+1. 打开 WorkBuddy 的[连接器](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)，找到「禅道MCP」，点击卡片上的「+」。如果列表中没有该连接器，可改用[自定义连接器](#workbuddy-自定义连接器)。
+2. 在表单里填写禅道地址和账号。站点部署在子目录时，地址要保留子目录，例如 `https://example.com/zentao/`。
+3. 填写密码或 Token，再连接。要使用已有 Token，请将密码留空。凭据只填在表单中，不要发到对话里。
+4. 点击「去对话」，发送下面的提问来验证登录。
+
+> 请调用 zentao_profile，告诉我当前的禅道站点和账号。
+
+显示「已连接」后，首次调用工具时才会验证凭据。切换站点、账号或更新 Token 时，修改连接器表单并重新连接。
+
+### WorkBuddy 自定义连接器
+
+本地 MCP 会复用 CLI 的当前账号。在运行 WorkBuddy 的电脑上执行以下命令。已登录的用户只需运行最后一条确认账号。
+
+```sh
+npm install -g zentao-cli
+zentao login
+zentao auth status --verify
+```
+
+打开「连接器 → 自定义连接器」，编辑 `~/.workbuddy/mcp.json`。已有其他服务时，只把 `zentao` 条目合并到现有的 `mcpServers` 中。
+
+```json
+{
+  "mcpServers": {
+    "zentao": {
+      "command": "zentao",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+保存并启用 `zentao`，新开对话，用上面的提问核对站点和账号。切换 CLI 账号后需重连服务。
+
+### 安装 WorkBuddy Skill
+
+想让 WorkBuddy 直接运行 CLI 命令，可以在[技能](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Skills-Market)中搜索「禅道 CLI」并安装。也可以在本机安装并登录 CLI 后，导出内置技能。
+
+```sh
+zentao skill export ~/.workbuddy/skills
+```
+
+新开对话，发送「用 zentao-cli 技能列出分配给我的任务」。这种方式无需配置 MCP。
 
 ## 安装方式
 
@@ -40,7 +91,7 @@ $ npm install -g zentao-cli
 # pnpm dlx zentao-cli        # ← 通过 pnpm 免安装运行
 
 # 安装完成之后可以一键安装技能到 Agents
-$ zentao add-skill
+$ zentao skill install
 
 请选择要安装的 AI Agent:
   1) Claude Code
@@ -58,7 +109,7 @@ $ zentao add-skill
 如果需要将技能用于其他支持 Skills 的工具，也可以将所有内置技能导出到指定目录：
 
 ```sh
-$ zentao add-skill --output ./skills
+$ zentao skill export ./skills
 
 # 将生成：
 # ./skills/zentao-cli/
@@ -67,23 +118,82 @@ $ zentao add-skill --output ./skills
 
 ## 账号登录
 
-安装完成后，需要进行一次登录，目前有如下方式：
+以下命令适用于 0.4.4 及以上版本。`auth login` 只保存凭据，随后用 `zentao profile list` 获取 key，再用 `zentao profile use <key>` 设置默认身份；也可在每次命令上显式加 `--profile <key>`。
 
-1. 在环境变量中配置禅道 URL、用户名和密码信息，命令行工具在首次执行时会自动进行登录，并记住用户信息，下面为环境变量设置示例：
+安装完成后，推荐让 Agent 发起浏览器登录：
 
-    ```sh
-    export ZENTAO_URL=https://zentao.example.com
-    export ZENTAO_ACCOUNT=admin
-    export ZENTAO_PASSWORD=123456
-    ```
+```sh
+zentao auth login --web
+```
 
-2. 通过 `zentao login` 命令手动登录，例如：
+Agent 应保持命令进程运行，提示用户在本机浏览器中输入禅道地址、用户名和密码。浏览器没有自动打开时，将命令输出的本机链接交给用户手动打开。登录成功后 CLI 保存 Token 并退出，Agent 再重试原业务命令。不要在对话中收集密码或 Token，也不要替用户读取浏览器表单中的凭据。
 
-    ```sh
-    zentao login -s https://zentao.example.com -u admin -p 123456
-    ```
+可添加 `--message "完成登录后，回到 Codex 即可继续使用禅道。"` 自定义登录页副标题，指引用户回到当前 Agent；提示按纯文本显示。
 
-推荐使用环境变量的方式进行登录，这样即便 Token 失效也会自动从环境变量获取相关信息重新进行登录。虽然 Agents 工具也能代替用户进行登录，但强烈建议不要将账号密码发送给 AI Agents 工具，以保证账号安全。
+桌面环境直接运行 `zentao auth login` 也会自动打开浏览器。远程服务器或容器中的本机链接属于 CLI 执行端，不能在另一台电脑上直接打开；此时可让用户在相同执行环境中运行 `zentao auth login --no-browser` 完成终端交互登录。沿用原业务命令的 `--config` 或 `ZENTAO_CONFIG_FILE`，确保登录记录保存在相同位置。
+
+已有自动化环境可提供完整环境凭据直接执行业务命令，无需先登录或保存配置；仅在需要验证并保存环境凭据时执行 `zentao auth login --use-env`。业务命令缺少凭证时只报错，Agent 应显式启动登录，不会自动弹出页面。
+
+## Agent、CI 与容器中的凭据
+
+通过离线命令检查实际生效的认证来源：
+
+```sh
+zentao auth status --format=json
+```
+
+`source=environment` 表示完整环境凭据，`source=profile` 表示当前保存的账号。输出只包含站点、账号、凭据类型和实际使用的配置路径；环境凭据的 `configFile` 为 `null`。该命令不请求服务器，`verified=false` 表示尚未验证凭据。确认站点和账号后，在用户指定范围内执行一次只读查询来验证连接。
+
+### 方式一：由运行环境注入凭据
+
+让 Agent 启动器或 CI 的 Secret 配置注入 `ZENTAO_URL`、`ZENTAO_ACCOUNT`，以及 `ZENTAO_TOKEN` 或 `ZENTAO_PASSWORD`。两项凭据都非空时默认使用 Token，添加 `--prefer-password` 可在本次运行中用密码换取新 Token。不要让 Agent 打印环境变量、读取凭据文件，或把真实 Token 写入聊天、命令参数与仓库。
+
+```sh
+# 完整凭据已由运行环境注入
+zentao auth status --format=json
+zentao product list --fields=id,name --page=1 --page-size=5 --format=json
+```
+
+这种方式不读取或写入本地 Profile，不继承本地账号的配置。需要调整超时等参数时，显式使用 `--timeout` 等命令选项。使用环境密码时，业务请求和 `auth status --verify` 会先用密码换取 Token。
+
+### 方式二：只读挂载已有配置
+
+先在宿主机完成人工登录，再由运行环境把配置目录只读挂载到例如 `/run/zentao`。运行 CLI 的用户需要能读取文件并访问其父目录：
+
+```sh
+zentao --config /run/zentao/zentao.json auth status --format=json
+zentao --config /run/zentao/zentao.json product list --fields=id,name --page=1 --page-size=5 --format=json
+```
+
+读取与业务认证不会修改配置内容、最近使用时间或文件权限。登录、退出、切换本地账号和修改配置仍需写入权限；只读挂载环境的凭据更新由宿主机或部署端负责。若环境同时注入了完整凭据，业务命令仍优先使用环境来源。
+
+### 方式三：指定可访问的配置路径
+
+由运行环境提供 Agent 可以访问的配置目录，例如 `/agent-config`，并在同一路径完成人工登录：
+
+```sh
+# 本机人工登录；远程执行端可改用 login --no-browser
+zentao --config /agent-config/zentao.json auth login --web
+zentao --config /agent-config/zentao.json profile use admin@https://zentao.example.com
+
+# Agent 后续调用沿用相同的配置文件
+ZENTAO_CONFIG_FILE=/agent-config/zentao.json zentao auth status --format=json
+ZENTAO_CONFIG_FILE=/agent-config/zentao.json zentao product list --fields=id,name --page=1 --page-size=5 --format=json
+```
+
+需要统一配置根目录时，可设置 `XDG_CONFIG_HOME=/agent-config`，此时默认文件为 `/agent-config/zentao/zentao.json`。优先级为 `--config` → `ZENTAO_CONFIG_FILE` → 绝对路径 `XDG_CONFIG_HOME` → `~/.config`。显式更换目录后不会迁移或回退读取旧文件；登录与后续调用要使用相同路径。凭据目录应位于仓库之外，目录选择也不会改变操作系统或 Agent 沙箱授予的权限。
+
+### 根据错误处理
+
+| 结果 | 下一步 |
+| --- | --- |
+| 生效来源或账号不符合预期 | 检查启动器注入的凭据和配置路径；切换本地 Profile 不会覆盖完整环境凭据 |
+| `E1006` | 当前来源缺少可用凭据；沿用所选路径登录，或由运行环境补齐环境凭据 |
+| `E1005` | 按 JSON 输出的 `error.details.reason` 区分 JSON 损坏、结构错误和不可读；核对路径与权限，保留原文件 |
+| `E1011` | 写入失败，检查目录权限和磁盘空间；`error.details.systemCode` 提供系统错误码，不要重复发起登录 |
+| 业务请求返回 `E1004` | Token 被禅道拒绝；由对应凭据来源的维护者更新后重试 |
+
+这些规则适用于 CLI 和本地 stdio MCP。HTTP MCP 的 Token 由每次请求提供，见[在 Agent 中接入禅道 MCP 服务](mcp-user-guide.md)；完整错误说明见 [排查手册](errors.md)。
 
 ## 使用示例
 
@@ -119,16 +229,16 @@ BUG 329 是什么问题？可能的原因是什么？有解决方案吗？
 
 ```sh
 # 升级 CLI 本身
-$ zentao upgrade
+$ zentao self update
 
-# 然后通过 add-skill 命令升级技能
-$ zentao add-skill
+# 然后通过 skill install 命令升级技能
+$ zentao skill install
 ```
 
 也可以要求 Agent 帮你升级：
 
 ```txt
-请帮我升级 zentao-cli，并通过 zentao add-skill 命令重新安装最新的技能。
+请帮我升级 zentao-cli，并通过 zentao skill install 命令重新安装最新的技能。
 ```
 
 ## FAQ

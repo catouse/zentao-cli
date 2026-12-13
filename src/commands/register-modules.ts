@@ -1,156 +1,113 @@
-import { Command } from 'commander';
-import { getModuleNames, getModule } from '../modules/index.js';
-import { findAction, getAvailableActions } from '../modules/helper.js';
-import { ensureAuth } from '../auth/flow.js';
-import { handleModuleCommand, showModuleActionHelp, showModuleHelp, showModuleProps } from './module-handler.js';
+import { isDeepStrictEqual } from 'node:util';
 import { ZentaoError } from '../errors.js';
-import type { GlobalOptions, ModuleActionName, ModuleActionOptions, ModuleActionType } from '../types/index.js';
-import { renderError } from '../utils/render.js';
-
-/** 为命令挂载数据查询、分页、过滤及父子上下文等通用选项 */
-export function addDataOptions(cmd: Command): Command {
-    return cmd
-        .option('--pick <fields>', '摘取指定字段（逗号分隔）')
-        .option('--filter <expr>', '过滤条件（组内 AND，多次指定为 OR）', collect, [])
-        .option('--sort <expr>', '排序条件（如 pri:desc,id:asc）')
-        .option('--search <keywords>', '搜索关键词（组内 AND，多次指定为 OR）', collect, [])
-        .option('--search-fields <fields>', '搜索字段（逗号分隔）')
-        .option('--page <number>', '页码')
-        .option('--recPerPage <number>', '每页条数')
-        .option('--all', '尚未支持自动翻页，请使用 --page 和 --recPerPage')
-        .option('--limit <number>', '限制获取数量')
-        .option('--data <json>', 'JSON 数据')
-        .option('--params <json>', 'API 调用参数')
-        .option('--options <json>', 'API 调用选项')
-        .option('--yes', '跳过确认')
-        .option('--silent', '静默模式')
-        .option('--batch-fail-fast', '批量操作出错时停止')
-        .option('--id <id>', '对象 ID')
-        .option('--product <id>', '产品 ID')
-        .option('--project <id>', '项目 ID')
-        .option('--execution <id>', '执行 ID');
-}
+import { Command, Option } from 'commander';
+import { getAllModules, getModuleActionParams } from '../modules/helper.js';
+import { getScopeAliasTarget } from '../modules/params.js';
+import { actionContract, kebabCase } from '../modules/contract.js';
+import { parseCliValue, prepareCliParams } from '../modules/cli-input.js';
+import { ensureAuth, resolveAuthSource } from '../auth/flow.js';
+import { fileIdAtSite, supportsFileUrl } from '../modules/file-url.js';
+import { getProfileConfig } from '../config/store.js';
+import { downloadFile } from './file-download.js';
+import { handleModuleCommand, showModuleProps } from './module-handler.js';
+import type { ModuleActionOptions } from '../types/index.js';
+import { emitResult } from '../utils/output.js';
 
 /** Commander 的 `collect` 回调：将多次出现的选项累积为数组 */
-function collect(value: string, previous: string[]): string[] {
+function collect(value: string, previous: string[] = []): string[] {
     return previous.concat([value]);
 }
 
-/** 内置模块命令列表 */
-const BUILTIN_COMMANDS = [
-    'login', 'logout', 'profile', 'config', 'workspace', 'version',
-    'help', 'ls', 'list', 'get', 'create', 'update', 'delete', 'do', 'autocomplete',
-    'mcp', 'add-mcp', 'add-skill', // 保留命令
-];
-
-/** 模块命令别名，例如 `zentao plan` -> `zentao productplan` */
-const MODULE_COMMAND_ALIASES: Record<string, string> = {
-    productplan: 'plan',
-};
-
-/** 根据内置模块注册表为每个业务模块注册 `zentao <module> ...` 子命令 */
-export function registerModuleCommands(program: Command): void {
-    for (const name of getModuleNames()) {
-        /** 跳过内置命令 */
-        if (BUILTIN_COMMANDS.includes(name)) continue;
-
-        const mod = getModule(name)!;
-        const actions = getAvailableActions(mod);
-        const actionDesc = actions.length > 0 ? ` | 操作: ${actions.join(', ')}` : '';
-
-        const cmd = program
-            .command(name)
-            .description(`${mod.display ?? name}模块${actionDesc}`)
-            .argument('[args...]', '参数')
-            .allowUnknownOption(true)
-            .helpOption(false);
-
-        const alias = MODULE_COMMAND_ALIASES[name];
-        if (alias) {
-            if (BUILTIN_COMMANDS.includes(alias)) {
-                throw new Error(`Alias "${alias}" for module "${name}" conflicts with a built-in command`);
-            }
-            cmd.alias(alias);
-        }
-
-        addDataOptions(cmd);
-
-        cmd.action(async (args: string[], opts: ModuleActionOptions) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            const options = {...globalOpts, ...opts};
-            try {
-                const showRequestedHelp = (candidate?: string): void => {
-                    if (!candidate) {
-                        showModuleHelp(mod);
-                        return;
-                    }
-
-                    const crudAliases: Record<string, string> = { ls: 'list' };
-                    const normalizedAction = /^\d+$/.test(candidate)
-                        ? 'get'
-                        : (crudAliases[candidate] ?? candidate);
-                    const crudTypes = new Set(['list', 'get', 'create', 'update', 'delete']);
-                    const resolvedAction = crudTypes.has(normalizedAction)
-                        ? findAction(mod, normalizedAction as ModuleActionType)
-                        : findAction(mod, 'action', candidate as ModuleActionName);
-                    if (resolvedAction) {
-                        showModuleActionHelp(mod, resolvedAction);
-                        return;
-                    }
-                    showModuleHelp(mod);
-                };
-
-                // 处理 --help / -h：等同于 help 子命令
-                const helpFlagIndex = args.findIndex((a) => a === '--help' || a === '-h');
-                if (helpFlagIndex !== -1) {
-                    args.splice(helpFlagIndex, 1);
-                    const positionalArgs = args.filter((a) => !a.startsWith('-'));
-                    showRequestedHelp(positionalArgs[0]);
-                    return;
-                }
-
-                // 属性定义来自本地 SDK 注册表，无需连接禅道或执行鉴权。
-                if (args[0] === 'props') {
-                    showModuleProps(mod, options);
-                    return;
-                }
-
-                // Preserve suffix-help compatibility and keep all help paths auth-free.
-                if (args[0] === 'help') {
-                    showRequestedHelp();
-                    return;
-                }
-                if (args[1] === 'help') {
-                    showRequestedHelp(args[0]);
-                    return;
-                }
-
-                const { client, profile } = await ensureAuth({
-                    insecure: options.insecure,
-                    timeout: options.timeout,
-                });
-
-                const firstArg = args.shift();
-                let action = firstArg;
-                const ids = firstArg?.split(',').map((s) => +s.trim());
-                if (ids?.length && ids.every((id) => !isNaN(id))) {
-                    options.id = ids.join(',');
-                    action = 'get';
-                } else if (action === undefined) {
-                    action = 'list';
-                } else if (action.startsWith('-')) {
-                    args.unshift(action);
-                    action = 'list';
-                }
-
-                await handleModuleCommand(client, mod, action as ModuleActionName, args, profile, options);
-            } catch (error) {
-                if (error instanceof ZentaoError) {
-                    console.log(renderError(error, options.format ?? 'markdown'));
-                    process.exit(1);
-                }
-                throw error;
-            }
+/** SDK actions are real commands; unknown options are rejected by Commander. */
+export function registerModuleCommands(program: Command, version?: string): void {
+    for (const mod of getAllModules(version)) {
+        const name = mod.name;
+        const resource = program.command(name).description(mod.display ?? name);
+        resource.action(() => resource.outputHelp());
+        resource.command('props').description('返回对象字段定义（离线）').action((_options, command: Command) => {
+            showModuleProps(mod, command.optsWithGlobals());
         });
+        for (const action of mod.actions) {
+            const definitions = getModuleActionParams(mod.name, action.name);
+            const contract = actionContract(mod, action, definitions);
+            const fileRead = name === 'file' && action.name === 'read';
+            const acceptsFileUrl = supportsFileUrl(name, action.name);
+            const cmd = resource.command(kebabCase(action.name))
+                .description(`${action.display ?? action.name}（最低版本：${action.minVersion.join(' / ')}）`);
+            if (contract.target) cmd.argument('[target]', acceptsFileUrl
+                ? '单个附件标识或当前站点的附件 URL，--file-id 可单独指定标识'
+                : `单个 ${contract.target}；也可使用命名参数`);
+            const mappings: Array<{ name: string; attribute: string }> = [];
+            const pagination = contract.pagination;
+            const reserved = new Set(pagination ? [pagination.page, pagination.pageSize] : []);
+            for (const param of contract.parameters) {
+                if (reserved.has(param.name) || mappings.some(item => item.name === param.name)) continue;
+                const flag = param.flag.slice(2);
+                const option = new Option(`--${flag} ${param.type === 'boolean' ? '[boolean]' : '<value>'}`,
+                    `${param.description ?? param.name}${param.required && !(acceptsFileUrl && param.name === 'fileID') ? '（必填）' : ''}`);
+                if (param.type === 'array') option.argParser((value: string, previous: string[] = []) => previous.concat(value));
+                if (param.type === 'boolean') option.preset(true);
+                cmd.addOption(option);
+                mappings.push({ name: param.name, attribute: option.attributeName() });
+                if (param.type === 'boolean') cmd.addOption(new Option(`--no-${flag}`, `将 ${param.name} 设为 false`).default(undefined));
+                if (param.type !== 'array') {
+                    let previous: unknown;
+                    const checkDuplicate = () => {
+                        const value = parseCliValue(cmd.getOptionValue(option.attributeName()), param);
+                        if (previous !== undefined && !isDeepStrictEqual(previous, value)) {
+                            throw new ZentaoError('E2009', { option: flag, reason: '重复选项的输入值冲突' });
+                        }
+                        previous = value;
+                    };
+                    cmd.on(`option:${option.name()}`, checkDuplicate);
+                    if (param.type === 'boolean') cmd.on(`option:no-${flag}`, checkDuplicate);
+                }
+            }
+            for (const scope of ['product', 'project', 'execution']) {
+                if (!getScopeAliasTarget(definitions, scope) || mappings.some(item => item.name === scope)) continue;
+                const option = new Option(`--${scope} <id>`, `${scope}ID 或 scope/scopeID 别名`);
+                cmd.addOption(option);
+                mappings.push({ name: scope, attribute: option.attributeName() });
+            }
+            if (action.requestBody) cmd.option('--data <json|@file|@->', 'JSON 对象、文件或显式标准输入');
+            if (contract.markdownFields.length) {
+                const fields = contract.markdownFields.join(', ');
+                const condition = name === 'doc' ? '（content 需显式指定 --content-type html）' : '';
+                cmd.option('--markdown [fields]', `将 Markdown 转为 HTML。可选 ${fields}${condition}，多个字段用逗号分隔，省略时转换本次提供的全部 HTML 字段`);
+            }
+            if (fileRead) cmd.option('--output <path>', '流式保存附件，下载完成后替换目标文件');
+            if (contract.batch) cmd.option('--ids <ids>', '批量目标 ID，逗号分隔并去重').option('--batch-fail-fast', '失败后跳过剩余目标');
+            if (action.type === 'delete') cmd.option('--yes', '确认删除');
+            if (action.type === 'list' || (action.type === 'get' && !fileRead)) cmd.option('--fields <fields>', '返回字段，逗号分隔').option('--html-to-markdown', '显式将富文本字段转换为 Markdown');
+            if (action.type === 'list') {
+                cmd.option('--max-items <number>', '整次命令最多返回条数');
+                cmd.option('--filter <expr>', '当前获取范围内过滤；组内 AND，多次指定为 OR', collect);
+                cmd.option('--search <keywords>', '当前获取范围内搜索', collect);
+                cmd.option('--search-fields <fields>', '本地搜索字段');
+                cmd.option('--sort <expr>', '当前获取范围内排序，如 id:asc');
+            }
+            if (pagination) cmd.option('--page <number>', '指定页，从 1 开始')
+                .option('--page-size <number>', '每次服务端请求的页大小').option('--all', '显式遍历全部页面');
+            cmd.action(async (...args: unknown[]) => {
+                const command = args.at(-1) as Command;
+                const parsed = command.optsWithGlobals();
+                const options: ModuleActionOptions = { ...parsed, pick: parsed.fields, recPerPage: parsed.pageSize };
+                const values = Object.fromEntries(mappings.map(item => [item.name, parsed[item.attribute]]));
+                let source: ReturnType<typeof resolveAuthSource> | undefined;
+                const params = await prepareCliParams(mod, action, contract.target ? args[0] as string | undefined : undefined, options, values, url => {
+                    source = resolveAuthSource(options.profile);
+                    fileIdAtSite(url, source.server);
+                });
+                const { client, profile } = await ensureAuth(options, source);
+                if (fileRead && options.output !== undefined) {
+                    const format = options.format ?? getProfileConfig(profile).defaultOutputFormat;
+                    if (format === 'raw') throw new ZentaoError('E2009', { option: 'output', reason: '写入文件时请使用 table、markdown 或 json 输出下载结果' });
+                    const result = await downloadFile(client, action, String(params.fileID), options.output, options);
+                    emitResult(result, { format });
+                    return;
+                }
+                await handleModuleCommand(client, mod, action.name, params, profile, options);
+            });
+        }
     }
 }

@@ -1,21 +1,26 @@
+import { brandText } from '../brand.js';
+import { commandSignal } from '../utils/lifecycle.js';
+import { emitResult } from '../utils/output.js';
 import { Command } from 'commander';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
-import type { GlobalOptions } from '../types/index.js';
+import { createInterface } from 'node:readline/promises';
+import { ZentaoError } from '../errors.js';
 
 interface AgentTarget {
     label: string;
     dir: string;
 }
 
-interface AddSkillOptions {
-    output?: string;
-}
+type SkillSource =
+    | { type: 'directory'; path: string }
+    | { type: 'embedded'; files: Record<string, string> };
 
-const SKILL_NAMES = ['zentao-cli', 'zentao-tour'] as const;
+declare const BUILD_SKILL_FILES: Record<string, string> | undefined;
+
+const SKILL_NAMES = [brandText('zentao-cli'), brandText('zentao-tour')] as const;
 
 const AGENT_TARGETS: Record<string, AgentTarget> = {
     'claude-code': { label: 'Claude Code', dir: join(homedir(), '.claude', 'skills') },
@@ -28,9 +33,25 @@ const AGENT_TARGETS: Record<string, AgentTarget> = {
     'gemini':      { label: 'Gemini',      dir: join(homedir(), '.gemini', 'skills') },
 };
 
-const AGENT_NAMES = Object.keys(AGENT_TARGETS);
+export const AGENT_NAMES = Object.keys(AGENT_TARGETS);
 
-function resolveSkillSource(skillName: string): string {
+function resolveSkillSource(skillName: string): SkillSource {
+    if (typeof BUILD_SKILL_FILES !== 'undefined') {
+        const prefix = `${skillName}/`;
+        const files = Object.fromEntries(
+            Object.entries(BUILD_SKILL_FILES)
+                .filter(([path]) => path.startsWith(prefix))
+                .map(([path, content]) => [path.slice(prefix.length), content]),
+        );
+        if (files['SKILL.md'] === undefined) {
+            throw new ZentaoError('E2009', {
+                option: 'add-skill',
+                reason: brandText`找不到内置技能: ${skillName}，请重新安装完整的 zentao-cli。`,
+            });
+        }
+        return { type: 'embedded', files };
+    }
+
     const thisFile = fileURLToPath(import.meta.url);
     const thisDir = dirname(thisFile);
 
@@ -41,25 +62,18 @@ function resolveSkillSource(skillName: string): string {
     ];
 
     for (const candidate of candidates) {
-        if (existsSync(candidate)) return candidate;
+        if (existsSync(candidate)) return { type: 'directory', path: candidate };
     }
 
     throw new Error(
         `找不到技能源目录，已尝试路径:\n${candidates.map((p) => `  - ${p}`).join('\n')}\n` +
-        '请确认 zentao-cli 安装完整，或从源码目录运行。',
+        brandText('请确认 zentao-cli 安装完整，或从源码目录运行。'),
     );
-}
-
-function tildeDisplay(absPath: string): string {
-    const home = homedir();
-    return absPath.startsWith(home) ? absPath.replace(home, '~') : absPath;
 }
 
 async function promptAgentSelection(): Promise<string[]> {
     if (!process.stdin.isTTY || !process.stderr.isTTY) {
-        throw new Error(
-            `未指定 agent，请在交互终端中选择，或显式传入: ${AGENT_NAMES.join('|')}|all`,
-        );
+        throw new ZentaoError('E2009', { option: 'agent', reason: `未指定 agent，请显式传入: ${AGENT_NAMES.join('|')}|all` });
     }
 
     const choices = [...AGENT_NAMES, 'all'];
@@ -75,27 +89,26 @@ async function promptAgentSelection(): Promise<string[]> {
         process.stderr.write(`  ${index + 1}) ${label}\n`);
     });
 
-    return new Promise((resolve, reject) => {
-        rl.question(`请输入编号 (1-${choices.length}): `, (answer) => {
-            rl.close();
-            const idx = Number(answer.trim());
-            if (!Number.isInteger(idx) || idx < 1 || idx > choices.length) {
-                reject(new Error(`无效选择: ${answer || '(empty)'}`));
-                return;
-            }
-            const selected = choices[idx - 1];
-            resolve(selected === 'all' ? [...AGENT_NAMES] : [selected]);
-        });
-    });
+    try {
+        const answer = await rl.question(`请输入编号 (1-${choices.length}): `, { signal: commandSignal() });
+        const idx = Number(answer.trim());
+        if (!Number.isInteger(idx) || idx < 1 || idx > choices.length) {
+            throw new ZentaoError('E2009', { option: 'agent', reason: `无效选择: ${answer || '(empty)'}` });
+        }
+        const selected = choices[idx - 1];
+        return selected === 'all' ? [...AGENT_NAMES] : [selected];
+    } finally {
+        rl.close();
+    }
 }
 
 function resolveAgents(agent: string): string[] {
     const normalized = agent.toLowerCase();
     if (normalized === 'all') return [...AGENT_NAMES];
     if (AGENT_TARGETS[normalized]) return [normalized];
-    throw new Error(
+    throw new ZentaoError('E2009', { option: 'agent', reason:
         `不支持的 agent: ${agent}\n可用选项: ${AGENT_NAMES.join('、')}、all`,
-    );
+    });
 }
 
 function assertDestinationOutsideSource(srcDir: string, destDir: string): void {
@@ -110,21 +123,28 @@ function assertDestinationOutsideSource(srcDir: string, destDir: string): void {
     }
 }
 
-function copySkillDir(srcDir: string, destDir: string): void {
-    assertDestinationOutsideSource(srcDir, destDir);
+function assertSkillDestination(source: SkillSource, destDir: string): void {
+    if (source.type === 'directory') {
+        assertDestinationOutsideSource(source.path, destDir);
+    }
 
     if (existsSync(destDir) && !statSync(destDir).isDirectory()) {
         throw new Error(`技能目标路径必须是目录: ${destDir}`);
     }
-    mkdirSync(destDir, { recursive: true });
-    for (const entry of readdirSync(srcDir)) {
-        const srcPath = join(srcDir, entry);
-        const destPath = join(destDir, entry);
-        if (statSync(srcPath).isDirectory()) {
-            copySkillDir(srcPath, destPath);
-        } else {
-            writeFileSync(destPath, readFileSync(srcPath));
-        }
+}
+
+function copySkill(source: SkillSource, destDir: string): void {
+    assertSkillDestination(source, destDir);
+
+    if (source.type === 'directory') {
+        cpSync(source.path, destDir, { recursive: true, dereference: true });
+        return;
+    }
+
+    for (const [path, content] of Object.entries(source.files)) {
+        const target = join(destDir, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, Buffer.from(content, 'base64'));
     }
 }
 
@@ -146,69 +166,42 @@ function resolveOutputDir(output: string): string {
     return outputDir;
 }
 
-function installSkill(agent: string, skillName: string, silent: boolean): void {
+function installSkill(agent: string, skillName: string) {
     const target = AGENT_TARGETS[agent];
-    const sourcePath = resolveSkillSource(skillName);
+    const source = resolveSkillSource(skillName);
     const destDir = join(target.dir, skillName);
 
-    copySkillDir(sourcePath, destDir);
+    copySkill(source, destDir);
 
-    if (!silent) {
-        console.log(`已安装 ${skillName} 技能到 ${target.label}: ${tildeDisplay(destDir)}`);
-    }
+    return { skill: skillName, agent, path: destDir };
 }
 
-function exportSkills(output: string, silent: boolean): void {
+function exportSkills(output: string) {
     const outputDir = resolveOutputDir(output);
     const skills = SKILL_NAMES.map((skillName) => ({
         skillName,
-        sourcePath: resolveSkillSource(skillName),
+        source: resolveSkillSource(skillName),
         destDir: join(outputDir, skillName),
     }));
 
-    for (const { sourcePath, destDir } of skills) {
-        assertDestinationOutsideSource(sourcePath, destDir);
+    for (const { source, destDir } of skills) {
+        assertSkillDestination(source, destDir);
     }
 
-    for (const { skillName, sourcePath, destDir } of skills) {
-        copySkillDir(sourcePath, destDir);
-
-        if (!silent) {
-            console.log(`已导出 ${skillName} 技能到: ${tildeDisplay(destDir)}`);
-        }
+    for (const { source, destDir } of skills) {
+        copySkill(source, destDir);
     }
+    return skills.map(({ skillName, destDir }) => ({ skill: skillName, path: destDir }));
 }
 
-/** 注册 `zentao add-skill`：安装禅道 CLI 技能到 AI Agent */
 export function registerAddSkillCommand(program: Command): void {
-    program
-        .command('add-skill')
-        .description('安装禅道 CLI 技能到 AI Agent，或导出至指定目录')
-        .argument('[agent]', `目标 Agent (${AGENT_NAMES.join('|')}|all)`)
-        .option('-o, --output <path>', '将所有内置技能导出到指定目录')
-        .action(async (agent?: string, options: AddSkillOptions = {}) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            const silent = !!globalOpts.silent;
-
-            try {
-                if (options.output !== undefined) {
-                    if (agent) {
-                        throw new Error('不能同时指定 agent 和 --output；导出技能请使用: zentao add-skill --output <path>');
-                    }
-                    exportSkills(options.output, silent);
-                    return;
-                }
-
-                const agents = agent ? resolveAgents(agent) : await promptAgentSelection();
-
-                for (const a of agents) {
-                    for (const skillName of SKILL_NAMES) {
-                        installSkill(a, skillName, silent);
-                    }
-                }
-            } catch (error) {
-                console.error(String((error as Error).message ?? error));
-                process.exit(1);
-            }
+    program.command('install').description('安装技能到指定 Agent').argument('[agent]', AGENT_NAMES.join('|') + '|all')
+        .action(async (agent: string | undefined, _opts, cmd: Command) => {
+            const options = cmd.optsWithGlobals();
+            if (!agent && options.input === false) throw new ZentaoError('E2009', { option: 'agent', reason: '--no-input 时必须指定安装目标' });
+            const agents = agent ? resolveAgents(agent) : await promptAgentSelection();
+            emitResult(agents.flatMap(name => SKILL_NAMES.map(skill => installSkill(name, skill))), options);
         });
+    program.command('export').description('导出技能到指定目录').argument('<directory>')
+        .action((directory: string, _opts, cmd: Command) => emitResult(exportSkills(directory), cmd.optsWithGlobals()));
 }

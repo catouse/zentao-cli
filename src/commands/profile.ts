@@ -1,67 +1,39 @@
 import { Command } from 'commander';
-import { getAllProfiles, getCurrentProfile, setCurrentProfile, profileKey } from '../config/store.js';
-import { ZentaoError, formatError } from '../errors.js';
-import type { GlobalOptions } from '../types/index.js';
-import { renderMarkdown } from '../utils/render.js';
+import { getConfigData, getCurrentProfile, setCurrentProfile, profileKey, findProfileByKey, removeProfile } from '../config/store.js';
+import { ZentaoError } from '../errors.js';
+import { emitResult } from '../utils/output.js';
+import type { Profile } from '../types/index.js';
 
-/** 注册 `zentao profile`：列出或切换 `account@server` 形式的本地 Profile */
+function publicProfile(profile: Profile, current: Profile | undefined) {
+    return { key: profileKey(profile.account, profile.server), server: profile.server, account: profile.account,
+        current: current?.server === profile.server && current.account === profile.account };
+}
 export function registerProfileCommand(program: Command): void {
-    program
-        .command('profile')
-        .description('查看或切换用户配置')
-        .argument('[profileKey]', '要切换到的用户配置（格式：account@server，例如 admin@https://zentao.example.com）')
-        .action((key: string | undefined) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            try {
-                if (key) {
-                    const success = setCurrentProfile(key);
-                    if (!success) throw new ZentaoError('E1007');
-                    if (!globalOpts.silent) {
-                        console.log(renderMarkdown(`已切换到: \`${key}\``));
-                    }
-                    return;
-                }
-
-                const profiles = getAllProfiles();
-                if (profiles.length === 0) {
-                    throw new ZentaoError('E1006');
-                }
-
-                const current = getCurrentProfile();
-                const currentKey = current ? profileKey(current.account, current.server) : '';
-
-                if (globalOpts.format === 'json' || globalOpts.format === 'raw') {
-                    console.log(JSON.stringify({
-                        status: 'success',
-                        currentProfile: currentKey,
-                        profiles: profiles.map((p) => ({
-                            key: profileKey(p.account, p.server),
-                            server: p.server,
-                            account: p.account,
-                            current: profileKey(p.account, p.server) === currentKey,
-                        })),
-                    }, null, 4));
-                    return;
-                }
-
-                const lines = profiles.map((p) => {
-                    const pKey = profileKey(p.account, p.server);
-                    const parts = [pKey];
-                    if (p.serverConfig) {
-                        parts.push(` (${p.serverConfig.version.toUpperCase()})`);
-                    }
-                    if (pKey === currentKey) {
-                        parts.push(' **[当前]**');
-                    }
-                    return `* ${parts.join('')}`;
-                });
-                console.log(renderMarkdown(lines.join('\n')));
-            } catch (error) {
-                if (error instanceof ZentaoError) {
-                    console.error(formatError(error, globalOpts.format ?? 'markdown'));
-                    process.exit(1);
-                }
-                throw error;
-            }
-        });
+    const profile = program.command('profile').description('管理已保存账号；use 才改变默认身份');
+    profile.action(() => profile.outputHelp());
+    profile.command('list').description('列出已保存账号').action((_opts, cmd: Command) => {
+        const data = getConfigData();
+        const current = getCurrentProfile(data);
+        emitResult((data.profiles ?? []).map(item => publicProfile(item, current)), cmd.optsWithGlobals());
+    });
+    profile.command('show').argument('[key]', '完整 key 或唯一简写').description('查看账号，不验证凭据').action((key: string | undefined, _opts, cmd: Command) => {
+        const options = cmd.optsWithGlobals();
+        const selected = key ?? options.profile;
+        const data = getConfigData();
+        const current = getCurrentProfile(data);
+        const found = selected ? findProfileByKey(selected, data) : current;
+        if (!found) throw new ZentaoError('E1007');
+        emitResult({ ...publicProfile(found, current), verified: false }, options);
+    });
+    profile.command('use').argument('<key>').description('设置默认身份').action((key: string, _opts, cmd: Command) => {
+        const selected = setCurrentProfile(key);
+        if (!selected) throw new ZentaoError('E1007');
+        emitResult(publicProfile(selected, selected), cmd.optsWithGlobals());
+    });
+    profile.command('remove').argument('<key>').description('删除本地账号记录').action((key: string, _opts, cmd: Command) => {
+        const found = findProfileByKey(key);
+        if (!found) throw new ZentaoError('E1007');
+        const fullKey = profileKey(found.account, found.server);
+        removeProfile(fullKey); emitResult({ removed: fullKey }, cmd.optsWithGlobals());
+    });
 }

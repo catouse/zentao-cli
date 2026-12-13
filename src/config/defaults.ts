@@ -1,24 +1,32 @@
-import type { UserConfig } from '../types/index.js';
+import { z } from 'zod';
+
+export const OUTPUT_FORMATS = ['table', 'json', 'markdown', 'raw'] as const;
+
+const pageSize = z.number().int().positive().max(1000);
+export const preferences = z.object({
+    autoAssistant: z.boolean(),
+    defaultOutputFormat: z.enum(OUTPUT_FORMATS),
+    defaultRecPerPage: pageSize,
+    insecure: z.boolean(),
+    timeout: z.number().int().positive(),
+    htmlToMarkdown: z.boolean(),
+    batchFailFast: z.boolean(),
+    pagers: z.record(z.string(), pageSize),
+    jsonPretty: z.boolean(),
+});
+
+export type UserConfig = Partial<z.infer<typeof preferences>>;
+export type OutputFormat = typeof OUTPUT_FORMATS[number];
 
 /** 用户配置默认值，当 Profile 中未设置对应字段时使用 */
 export const DEFAULT_CONFIG: Required<UserConfig> = {
-    defaultOutputFormat: 'markdown',
-    lang: 'zh-CN',
+    autoAssistant: true,
+    defaultOutputFormat: 'table',
     defaultRecPerPage: 20,
     insecure: false,
     timeout: 10000,
     htmlToMarkdown: true,
     batchFailFast: false,
-    autoSetWorkspace: false,
     pagers: {},
-    silent: false,
     jsonPretty: false,
 };
-
-/** `zentao config set` 允许设置的配置项名称列表 */
-export const VALID_CONFIG_KEYS = Object.keys(DEFAULT_CONFIG);
-
-/** 配置文件基名（不含扩展名），与 Configstore 包名等配合使用 */
-export const CONFIG_FILE_NAME = 'zentao';
-/** 用户配置目录名，位于 `~/.config/<CONFIG_DIR>/` 下 */
-export const CONFIG_DIR = 'zentao';

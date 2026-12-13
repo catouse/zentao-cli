@@ -1,10 +1,15 @@
+import { brandText } from '../brand.js';
+import { commandSignal } from '../utils/lifecycle.js';
+import { emitResult } from '../utils/output.js';
 import { Command } from 'commander';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { createInterface } from 'node:readline/promises';
+import { parseTOML, type AST } from 'toml-eslint-parser';
 import type { GlobalOptions } from '../types/index.js';
-import { getCurrentProfile } from '../config/store.js';
+import { ensureAuth } from '../auth/flow.js';
+import { ZentaoError } from '../errors.js';
 
 /* ── Types ── */
 
@@ -19,12 +24,12 @@ interface McpAgentTarget {
 interface McpCredentials {
     url: string;
     account: string;
-    password: string;
+    token: string;
 }
 
 /* ── Constants ── */
 
-const MCP_NAME = 'zentao-cli';
+const MCP_NAME = brandText('zentao-cli');
 const home = homedir();
 
 function platformAppData(...segments: string[]): string {
@@ -41,7 +46,7 @@ function platformAppData(...segments: string[]): string {
 const AGENT_TARGETS: Record<string, McpAgentTarget> = {
     'cursor':         { label: 'Cursor',         configPath: join(home, '.cursor', 'mcp.json'),                                   format: 'mcpServers' },
     'claude-desktop': { label: 'Claude Desktop',  configPath: platformAppData('Claude', 'claude_desktop_config.json'),              format: 'mcpServers' },
-    'claude-code':    { label: 'Claude Code',     configPath: join(home, '.claude', 'settings.json'),                              format: 'mcpServers' },
+    'claude-code':    { label: 'Claude Code',     configPath: join(home, '.claude.json'),                                          format: 'mcpServers' },
     'windsurf':       { label: 'Windsurf',        configPath: join(home, '.codeium', 'windsurf', 'mcp_config.json'),               format: 'mcpServers' },
     'cline':          { label: 'Cline',           configPath: join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'), format: 'mcpServers' },
     'trae':           { label: 'Trae',            configPath: join(home, '.trae', 'mcp.json'),                                     format: 'mcpServers' },
@@ -53,61 +58,22 @@ const AGENT_TARGETS: Record<string, McpAgentTarget> = {
     'gemini':         { label: 'Gemini',          configPath: join(home, '.gemini', 'mcp_config.json'),                            format: 'mcpServers' },
 };
 
-const AGENT_NAMES = Object.keys(AGENT_TARGETS);
+export const AGENT_NAMES = Object.keys(AGENT_TARGETS);
 
 /* ── Helpers ── */
 
-function tildeDisplay(absPath: string): string {
-    return absPath.startsWith(home) ? absPath.replace(home, '~') : absPath;
-}
-
-/** Strip JS-style comments and trailing commas from JSONC text */
-function stripJsonComments(text: string): string {
-    let result = '';
-    let i = 0;
-    let inString = false;
-
-    while (i < text.length) {
-        if (inString) {
-            if (text[i] === '\\') {
-                result += text[i] + (text[i + 1] ?? '');
-                i += 2;
-                continue;
-            }
-            if (text[i] === '"') inString = false;
-            result += text[i++];
-            continue;
-        }
-        if (text[i] === '"') {
-            inString = true;
-            result += text[i++];
-            continue;
-        }
-        if (text[i] === '/' && text[i + 1] === '/') {
-            while (i < text.length && text[i] !== '\n') i++;
-            continue;
-        }
-        if (text[i] === '/' && text[i + 1] === '*') {
-            i += 2;
-            while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
-            i += 2;
-            continue;
-        }
-        result += text[i++];
-    }
-    return result.replace(/,(\s*[}\]])/g, '$1');
-}
-
-function readJsonFile(filePath: string, jsonc = false): Record<string, unknown> {
+function readJsonFile(filePath: string): Record<string, unknown> {
     if (!existsSync(filePath)) return {};
-    let content = readFileSync(filePath, 'utf-8').trim();
+    const content = readFileSync(filePath, 'utf-8').trim();
     if (!content) return {};
-    if (jsonc) content = stripJsonComments(content);
     try {
-        return JSON.parse(content);
+        const parsed = JSON.parse(content) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Config root must be an object');
+        }
+        return parsed as Record<string, unknown>;
     } catch {
-        if (!jsonc) return readJsonFile(filePath, true);
-        throw new Error(`无法解析配置文件: ${filePath}`);
+        throw new Error(`无法安全更新包含注释或无效 JSON 的配置文件，请手动配置: ${filePath}`);
     }
 }
 
@@ -124,52 +90,35 @@ function deepSet(obj: Record<string, unknown>, keyPath: string[], value: unknown
 }
 
 function writeJsonFile(filePath: string, data: Record<string, unknown>): void {
-    mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf-8');
+    writePrivateFile(filePath, JSON.stringify(data, null, 2) + '\n');
 }
 
-function tomlEscape(s: string): string {
-    return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+function writePrivateFile(filePath: string, content: string): void {
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    try {
+        writeFileSync(tempPath, content, { encoding: 'utf-8', mode: 0o600 });
+        if (process.platform !== 'win32') chmodSync(tempPath, 0o600);
+        renameSync(tempPath, filePath);
+        if (process.platform !== 'win32') chmodSync(filePath, 0o600);
+    } catch (error) {
+        if (existsSync(tempPath)) unlinkSync(tempPath);
+        throw error;
+    }
 }
 
 /* ── Credential Resolution ── */
 
-async function resolveCredentials(): Promise<McpCredentials> {
-    const profile = getCurrentProfile();
-    if (!profile) {
-        throw new Error('未登录禅道，请先运行 zentao login');
-    }
-
-    const { server: url, account } = profile;
-
-    if (process.env.ZENTAO_PASSWORD) {
-        return { url, account, password: process.env.ZENTAO_PASSWORD };
-    }
-
-    if (!process.stdin.isTTY || !process.stderr.isTTY) {
-        throw new Error('非交互模式下请设置 ZENTAO_PASSWORD 环境变量');
-    }
-
-    const rl = createInterface({ input: process.stdin, output: process.stderr });
-    return new Promise((resolve, reject) => {
-        rl.question(`请输入禅道密码 [${account}@${url}]: `, (password) => {
-            rl.close();
-            if (!password.trim()) {
-                reject(new Error('密码不能为空'));
-                return;
-            }
-            resolve({ url, account, password: password.trim() });
-        });
-    });
+async function resolveCredentials(options: GlobalOptions): Promise<McpCredentials> {
+    const { profile } = await ensureAuth(options);
+    return { url: profile.server, account: profile.account, token: profile.token };
 }
 
 /* ── Agent Selection ── */
 
 async function promptAgentSelection(): Promise<string[]> {
     if (!process.stdin.isTTY || !process.stderr.isTTY) {
-        throw new Error(
-            `未指定 agent，请在交互终端中选择，或显式传入: ${AGENT_NAMES.join('|')}|all`,
-        );
+        throw new ZentaoError('E2009', { option: 'agent', reason: `未指定 agent，请显式传入: ${AGENT_NAMES.join('|')}|all` });
     }
 
     const choices = [...AGENT_NAMES, 'all'];
@@ -186,18 +135,17 @@ async function promptAgentSelection(): Promise<string[]> {
         process.stderr.write(`  ${num}) ${label}\n`);
     });
 
-    return new Promise((resolve, reject) => {
-        rl.question(`请输入编号 (1-${choices.length}): `, (answer) => {
-            rl.close();
-            const idx = Number(answer.trim());
-            if (!Number.isInteger(idx) || idx < 1 || idx > choices.length) {
-                reject(new Error(`无效选择: ${answer || '(empty)'}`));
-                return;
-            }
-            const selected = choices[idx - 1];
-            resolve(selected === 'all' ? [...AGENT_NAMES] : [selected]);
-        });
-    });
+    try {
+        const answer = await rl.question(`请输入编号 (1-${choices.length}): `, { signal: commandSignal() });
+        const idx = Number(answer.trim());
+        if (!Number.isInteger(idx) || idx < 1 || idx > choices.length) {
+            throw new ZentaoError('E2009', { option: 'agent', reason: `无效选择: ${answer || '(empty)'}` });
+        }
+        const selected = choices[idx - 1];
+        return selected === 'all' ? [...AGENT_NAMES] : [selected];
+    } finally {
+        rl.close();
+    }
 }
 
 function resolveAgents(agent: string): string[] {
@@ -213,12 +161,12 @@ function resolveAgents(agent: string): string[] {
 
 function buildStandardEntry(creds: McpCredentials) {
     return {
-        command: 'npx',
-        args: ['-y', 'zentao-cli', 'mcp'],
+        command: brandText('zentao'),
+        args: ['mcp', 'serve'],
         env: {
-            ZENTAO_URL: creds.url,
-            ZENTAO_ACCOUNT: creds.account,
-            ZENTAO_PASSWORD: creds.password,
+            [brandText('ZENTAO_URL')]: creds.url,
+            [brandText('ZENTAO_ACCOUNT')]: creds.account,
+            [brandText('ZENTAO_TOKEN')]: creds.token,
         },
     };
 }
@@ -230,7 +178,7 @@ function writeMcpServersConfig(configPath: string, creds: McpCredentials): void 
 }
 
 function writeVscodeConfig(configPath: string, creds: McpCredentials): void {
-    const config = readJsonFile(configPath, true);
+    const config = readJsonFile(configPath);
     deepSet(config, ['servers', MCP_NAME], {
         type: 'stdio',
         ...buildStandardEntry(creds),
@@ -242,56 +190,73 @@ function writeOpenCodeConfig(configPath: string, creds: McpCredentials): void {
     const config = readJsonFile(configPath);
     deepSet(config, ['mcp', MCP_NAME], {
         type: 'local',
-        command: ['npx', '-y', 'zentao-cli', 'mcp'],
-        env: {
-            ZENTAO_URL: creds.url,
-            ZENTAO_ACCOUNT: creds.account,
-            ZENTAO_PASSWORD: creds.password,
+        command: [brandText('zentao'), 'mcp', 'serve'],
+        environment: {
+            [brandText('ZENTAO_URL')]: creds.url,
+            [brandText('ZENTAO_ACCOUNT')]: creds.account,
+            [brandText('ZENTAO_TOKEN')]: creds.token,
         },
         enabled: true,
     });
     writeJsonFile(configPath, config);
 }
 
-function writeCodexToml(configPath: string, creds: McpCredentials): void {
-    mkdirSync(dirname(configPath), { recursive: true });
-
-    let content = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
-
-    const sectionHeader = `[mcp_servers.${MCP_NAME}]`;
-    const section = [
-        sectionHeader,
-        'command = "npx"',
-        'args = ["-y", "zentao-cli", "mcp"]',
-        `env = { ZENTAO_URL = "${tomlEscape(creds.url)}", ZENTAO_ACCOUNT = "${tomlEscape(creds.account)}", ZENTAO_PASSWORD = "${tomlEscape(creds.password)}" }`,
-    ].join('\n') + '\n';
-
-    const headerIdx = content.indexOf(sectionHeader);
-    if (headerIdx >= 0) {
-        let nextSectionIdx = content.indexOf('\n[', headerIdx + sectionHeader.length);
-        if (nextSectionIdx < 0) {
-            content = content.substring(0, headerIdx) + section;
-        } else {
-            content = content.substring(0, headerIdx) + section + content.substring(nextSectionIdx);
-        }
-    } else {
-        const trimmed = content.trimEnd();
-        content = (trimmed ? trimmed + '\n\n' : '') + section;
-    }
-
-    writeFileSync(configPath, content, 'utf-8');
+function getTableLineRange(content: string, table: AST.TOMLTable): [number, number] {
+    const start = content.lastIndexOf('\n', table.range[0] - 1) + 1;
+    const newline = content.indexOf('\n', table.range[1]);
+    return [start, newline < 0 ? content.length : newline + 1];
 }
 
-function printCherryStudioConfig(creds: McpCredentials, silent: boolean): void {
-    if (silent) return;
-    const entry = buildStandardEntry(creds);
-    process.stderr.write('\nCherry Studio 不支持文件配置，请在 Settings > MCP Server 中手动添加:\n\n');
-    console.log(JSON.stringify({ name: MCP_NAME, type: 'stdio', ...entry }, null, 2));
+function replaceCodexServerSection(content: string, section: string, newline: string): string {
+    const ast = parseTOML(content);
+    const tables = ast.body[0].body.filter((node): node is AST.TOMLTable =>
+        node.type === 'TOMLTable'
+        && node.resolvedKey[0] === 'mcp_servers'
+        && node.resolvedKey[1] === MCP_NAME,
+    );
+    const ranges = tables.map((table) => getTableLineRange(content, table));
+    let updated = content;
+
+    if (ranges.length > 0) {
+        // Replace the first target table and remove every descendant, even if
+        // unrelated tables occur between them. Source ranges preserve other text.
+        for (let i = ranges.length - 1; i >= 0; i--) {
+            const [start, end] = ranges[i];
+            updated = updated.slice(0, start) + (i === 0 ? section : '') + updated.slice(end);
+        }
+    } else {
+        const separator = !content || content.endsWith(newline + newline)
+            ? '' : content.endsWith('\n') ? newline : newline + newline;
+        updated = content + separator + section;
+    }
+
+    // Inline or dotted declarations can conflict with the new table. Validate
+    // before writing rather than risk replacing unrelated configuration.
+    parseTOML(updated);
+    return updated;
+}
+
+function writeCodexToml(configPath: string, creds: McpCredentials): void {
+    try {
+        const content = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
+        const newline = content.match(/\r?\n/)?.[0] ?? '\n';
+        const section = [
+            `[mcp_servers.${MCP_NAME}]`,
+            brandText('command = "zentao"'),
+            'args = ["mcp", "serve"]',
+            brandText`env = { ZENTAO_URL = ${JSON.stringify(creds.url)}, ZENTAO_ACCOUNT = ${JSON.stringify(creds.account)}, ZENTAO_TOKEN = ${JSON.stringify(creds.token)} }`,
+        ].join(newline) + newline;
+
+        writePrivateFile(configPath, replaceCodexServerSection(content, section, newline));
+    } catch {
+        // Parser errors may contain configuration values, including credentials.
+        throw new ZentaoError('E1005', { path: configPath });
+    }
 }
 
 /* ── Main Install Logic ── */
 
-function installMcp(agent: string, creds: McpCredentials, silent: boolean): void {
+function installMcp(agent: string, creds: McpCredentials): void {
     const target = AGENT_TARGETS[agent];
 
     switch (target.format) {
@@ -308,37 +273,28 @@ function installMcp(agent: string, creds: McpCredentials, silent: boolean): void
             writeCodexToml(target.configPath, creds);
             break;
         case 'cherry-studio':
-            printCherryStudioConfig(creds, silent);
             return;
     }
 
-    if (!silent) {
-        console.log(`已配置 MCP 到 ${target.label}: ${tildeDisplay(target.configPath)}`);
-    }
 }
 
 /* ── Command Registration ── */
 
 /** 注册 `zentao add-mcp`：配置禅道 MCP 服务到 AI Agent */
-export function registerAddMcpCommand(program: Command): void {
+export function registerAddMcpCommand(program: Command, name = 'install'): void {
     program
-        .command('add-mcp')
-        .description('配置禅道 MCP 服务到 AI Agent')
+        .command(name)
+        .description(brandText('配置禅道 MCP 服务到 AI Agent'))
         .argument('[agent]', `目标 Agent (${AGENT_NAMES.join('|')}|all)`)
         .action(async (agent?: string) => {
-            const globalOpts = program.opts() as GlobalOptions;
-            const silent = !!globalOpts.silent;
+            const globalOpts = program.optsWithGlobals() as GlobalOptions;
 
-            try {
-                const agents = agent ? resolveAgents(agent) : await promptAgentSelection();
-                const creds = await resolveCredentials();
+            if (!agent && globalOpts.input === false) throw new ZentaoError('E2009', { option: 'agent', reason: '--no-input 时必须指定安装目标' });
+            const agents = agent ? resolveAgents(agent) : await promptAgentSelection();
+            const creds = await resolveCredentials(globalOpts);
 
-                for (const a of agents) {
-                    installMcp(a, creds, silent);
-                }
-            } catch (error) {
-                console.error(String((error as Error).message ?? error));
-                process.exit(1);
-            }
+            for (const a of agents) installMcp(a, creds);
+            emitResult(agents.map(agent => ({ agent, path: AGENT_TARGETS[agent].configPath,
+                ...(agent === 'cherry-studio' ? { manual: { name: MCP_NAME, type: 'stdio', command: brandText('zentao'), args: ['mcp', 'serve'] } } : {}) })), globalOpts);
         });
 }

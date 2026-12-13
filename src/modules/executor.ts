@@ -1,6 +1,6 @@
-import { request } from 'zentao-api';
+import { request, processData, type FileWarning, type RequestOptions, type ResponseData, type WriteOutcome } from 'zentao-api';
 import type { ZentaoClient } from '../api/index.js';
-import { mapSdkError } from '../errors.js';
+import { fileRecoveryDetails, mapSdkError, ZentaoError } from '../errors.js';
 import type {
     ListPagerInfo,
     ModuleAction,
@@ -10,9 +10,11 @@ import type {
     UserConfig,
 } from '../types/index.js';
 import { convertHtmlFields, convertHtmlFieldsInArray } from '../utils/html.js';
-import { buildParams, normalizeActionName } from './args.js';
 import { getAction } from './helper.js';
-import { ZentaoError } from '../errors.js';
+import { canAutoFill, defaultTableFields, paginationFields } from './contract.js';
+import { validateValue } from './validation.js';
+import { localUploadsBlocked } from './file-policy.js';
+import { setHtmlImageInputs } from './html-images.js';
 
 export interface ModuleExecutionResult {
     /** 解析到的动作定义 */
@@ -23,6 +25,9 @@ export interface ModuleExecutionResult {
     rawResponse: unknown;
     /** 分页信息（CLI 字段命名） */
     pager?: ListPagerInfo;
+    meta?: Record<string, unknown>;
+    fileWarnings?: FileWarning[];
+    resultObjectType?: string;
     /** 用户通过 --pick 指定的字段 */
     fields?: string[];
     /** 是否为列表结果 */
@@ -45,64 +50,158 @@ export async function executeModuleCommand(
     client: ZentaoClient,
     module: ModuleDefinition,
     actionName: ModuleActionName,
-    args: string[],
+    resolvedParams: Record<string, unknown>,
     options: ModuleActionOptions,
     config: UserConfig,
+    onWriteOutcome?: RequestOptions['onWriteOutcome'],
 ): Promise<ModuleExecutionResult> {
     const action = getAction(module, actionName);
     if (!action) {
         throw new ZentaoError('E2005', { module: module.name });
     }
-    if (options.all) {
-        throw new ZentaoError('E2009', {
-            option: 'all',
-            reason: '尚未支持自动翻页，请使用 --page 和 --recPerPage 逐页获取',
-        });
-    }
 
-    const params = buildParams(options, actionName, args);
-    const requestName = `${module.name}/${normalizeActionName(actionName)}`;
+    const requestName = `${module.name}/${action.name}`;
+    // An own undefined skips SDK autofill and JSON serialization, so an ordinary edit cannot move a task.
+    const params: Record<string, unknown> = requestName === 'task/update'
+        ? { execution: undefined, ...resolvedParams }
+        : { ...resolvedParams };
+    if (module.name === 'relation' && action.name === 'unlink') {
+        // Old object selectors plus an ID alias could otherwise delete an unrelated relation.
+        const legacy = ['objectType', 'objectID', 'relatedObjectType', 'relatedObjectID', 'relationName'].filter(name => Object.hasOwn(params, name));
+        if (legacy.length) {
+            throw new ZentaoError('E2009', {
+                option: legacy.join(', '),
+                reason: '解除关联已改用关系记录 relationID，请从 relation list 的返回结果获取，不能用对象 ID 或 relationKey 代替',
+            });
+        }
+    }
     const fields = parseFields(options.pick);
-    const rawOutput = (options.format ?? config.defaultOutputFormat ?? 'markdown') === 'raw';
+    const outputFormat = options.format ?? config.defaultOutputFormat ?? 'table';
+    const rawOutput = outputFormat === 'raw';
+    const convertHtml = options.htmlToMarkdown ?? (outputFormat !== 'json' && config.htmlToMarkdown !== false);
+    if (rawOutput && (options.all || options.maxItems || options.pick || options.filter?.length || options.search?.length || options.sort || options.searchFields)) {
+        throw new ZentaoError('E2009', { option: 'raw', reason: '原始响应不能与本地处理或自动翻页组合' });
+    }
+    const pagination = paginationFields(module, action);
+    if (options.all && !pagination) throw new ZentaoError('E2009', { option: 'all', reason: '此操作不支持分页' });
+    const body = (params.data ?? {}) as Record<string, unknown>;
+    const getParam = (name: string) => body[name] ?? params[name];
+    const setParam = (name: string, value: unknown) => {
+        params[name] = value;
+        if (Object.hasOwn(body, name)) body[name] = value;
+    };
+    if (pagination) {
+        const page = Number(getParam(pagination.page.name) ?? options.page ?? 1);
+        const size = Number(getParam(pagination.size.name) ?? options.recPerPage ?? config.pagers?.[module.name] ?? config.defaultRecPerPage ?? 20);
+        validateValue('page', page, { ...pagination.page, type: 'integer', minimum: 1 });
+        validateValue('page-size', size, { ...pagination.size, type: 'integer', minimum: 1, maximum: pagination.size.maximum ?? 1000 });
+        setParam(pagination.page.name, page); setParam(pagination.size.name, size);
+    }
     const shouldProcess = !rawOutput;
     const processList = shouldProcess && action.type === 'list';
     const processSingle = shouldProcess && action.type === 'get';
+    const rawFileWarnings: FileWarning[] = [];
+    const rawWithImages = setHtmlImageInputs(module.name, action, params, rawOutput);
 
-    let response;
+    const requestOptions: RequestOptions = {
+        client,
+        actionAssistant: options.assistant,
+        autoFill: canAutoFill(module, action),
+        throwOnFail: true,
+        onWriteOutcome,
+        continueOnFileUploadError: !localUploadsBlocked(),
+        onFileError: rawOutput ? warning => { rawFileWarnings.push(warning); } : undefined,
+        recPerPage: pagination ? String(getParam(pagination.size.name)) : undefined,
+        timeout: options.timeout,
+        insecure: options.insecure,
+        convert: processList && convertHtml
+            ? convertHtmlFieldsInArray
+            : undefined,
+        convertSingle: processSingle && convertHtml
+            ? convertHtmlFields
+            : undefined,
+        filter: processList ? options.filter : undefined,
+        search: processList ? options.search : undefined,
+        searchFields: processList ? parseFields(options.searchFields) : undefined,
+        sort: processList ? options.sort : undefined,
+        limit: processList ? options.maxItems : undefined,
+        pick: processList || processSingle ? fields : undefined,
+    };
+
+    let response: ResponseData;
+    let collected: unknown[] = [];
+    let resultObjectType: string | undefined;
+    let fetched = 0;
+    let processedCount = 0;
     try {
-        response = await request(requestName, params, {
-            client,
-            autoFill: action.type === 'update',
-            throwOnFail: true,
-            recPerPage: options.recPerPage,
-            timeout: options.timeout,
-            insecure: options.insecure,
-            raw: rawOutput,
-            convert: processList && config.htmlToMarkdown !== false
-                ? convertHtmlFieldsInArray
-                : undefined,
-            convertSingle: processSingle && config.htmlToMarkdown !== false
-                ? convertHtmlFields
-                : undefined,
-            filter: processList ? options.filter : undefined,
-            search: processList ? options.search : undefined,
-            searchFields: processList ? parseFields(options.searchFields) : undefined,
-            sort: processList ? options.sort : undefined,
-            limit: processList ? options.limit : undefined,
-            pick: processList || processSingle ? fields : undefined,
-        });
+        if (rawOutput) {
+            let outcome: WriteOutcome | undefined;
+            const rawOptions: RequestOptions = { ...requestOptions, onWriteOutcome: value => {
+                outcome = value;
+                return onWriteOutcome?.(value);
+            } };
+            const rawResponse = rawWithImages
+                ? (await request(requestName, params, { ...rawOptions, raw: false, throwOnFail: false })).data
+                : await request(requestName, params, { ...rawOptions, raw: true });
+            const record = rawResponse && typeof rawResponse === 'object' ? rawResponse as Record<string, unknown> : undefined;
+            if (outcome === 'unknown') {
+                const recovery = fileRecoveryDetails({ uid: getParam('uid'), fileWarnings: rawFileWarnings });
+                throw new ZentaoError('E2016', undefined, { response: rawResponse, ...recovery });
+            }
+            // Read actions have no write outcome, including POST-based searches.
+            const readFailed = !outcome && (record?.status === 'fail' || (action.requestBody &&
+                (record?.status === 'error' || record?.result === 'fail' || record?.result === 'error')));
+            if (outcome === 'rejected' || readFailed) {
+                const message = outcome === 'rejected' && module.name === 'file' && record?.data ? rawResponse : record?.message;
+                throw new ZentaoError('E2008', {
+                    url: '',
+                    status: '',
+                    serverResponse: typeof message === 'string' ? message : JSON.stringify(message ?? rawResponse),
+                }, rawFileWarnings.length ? { response: rawResponse, fileWarnings: rawFileWarnings } : rawResponse);
+            }
+            return {
+                action,
+                data: rawResponse,
+                rawResponse,
+                fields,
+                isList: action.type === 'list',
+                ...(rawFileWarnings.length ? { fileWarnings: rawFileWarnings } : {}),
+            };
+        }
+        let previousPage: string | undefined;
+        for (;;) {
+            response = await request(requestName, params, { ...requestOptions, raw: false,
+                convert: undefined, filter: undefined, search: undefined, sort: undefined, limit: undefined, pick: processList ? undefined : requestOptions.pick });
+            if (previousPage === undefined) resultObjectType = response.resultObjectType;
+            else if (response.resultObjectType !== resultObjectType) resultObjectType = undefined;
+            if (!processList) break;
+            const rows = Array.isArray(response.data) ? response.data : [];
+            fetched += rows.length;
+            for (const row of rows) collected.push(row);
+            if (!options.all) break;
+            const pager = response.pager;
+            if (!pager) throw new ZentaoError('E2008', { url: '', status: '', serverResponse: '服务端未返回分页信息，无法保证全量结果' });
+            const fingerprint = JSON.stringify(rows);
+            if (pager.page !== Number(getParam(pagination!.page.name)) || (previousPage !== undefined && fingerprint === previousPage)) {
+                throw new ZentaoError('E2008', { url: '', status: '', serverResponse: '服务端分页未向前推进' });
+            }
+            if (pager.page * pager.recPerPage >= pager.total) break;
+            if (!rows.length) throw new ZentaoError('E2008', { url: '', status: '', serverResponse: '服务端返回空页但报告仍有数据' });
+            previousPage = fingerprint;
+            setParam(pagination!.page.name, pager.page + 1);
+        }
+        if (processList) {
+            // Object transforms would spread scalar entries into empty or numeric-keyed records.
+            if (collected.every((row): row is Record<string, unknown> => row !== null && typeof row === 'object' && !Array.isArray(row))) {
+                collected = processData(collected, { ...requestOptions, limit: undefined });
+            } else {
+                resultObjectType = undefined;
+            }
+            processedCount = collected.length;
+            if (options.maxItems) collected = collected.slice(0, Number(options.maxItems));
+        }
     } catch (error) {
-        throw mapSdkError(error);
-    }
-
-    if (rawOutput) {
-        return {
-            action,
-            data: response,
-            rawResponse: response,
-            fields,
-            isList: action.type === 'list',
-        };
+        throw mapSdkError(error, rawOutput);
     }
 
     const pager: ListPagerInfo | undefined = response.pager
@@ -114,14 +213,22 @@ export async function executeModuleCommand(
         : undefined;
 
     if (action.type === 'list') {
-        const data = (Array.isArray(response.data) ? response.data : []) as Record<string, unknown>[];
-        return { action, data, rawResponse: response, pager, fields, isList: true };
+        const data = collected;
+        const hasMore = pager ? pager.pageID * pager.recPerPage < pager.recTotal : null;
+        const meta = { returned: data.length, fetched, page: pager?.pageID ?? null, pageSize: pager?.recPerPage ?? null,
+            total: pager?.recTotal ?? null, hasMore, truncated: processedCount > data.length,
+            processingScope: options.all ? 'all' : 'page', totalScope: 'serverBeforeLocalProcessing' };
+        const displayFields = outputFormat === 'table' && !fields && resultObjectType
+            ? defaultTableFields(resultObjectType).filter(key => data.some(row => row != null && Object.hasOwn(row, key))) : fields;
+        return { action, data, rawResponse: response, resultObjectType, pager,
+            fields: displayFields?.length ? displayFields : undefined, isList: true, meta };
     }
 
     if (action.type === 'get') {
-        const data = (response.data ?? {}) as Record<string, unknown>;
-        return { action, data, rawResponse: response, fields, isList: false };
+        const data = response.data instanceof ArrayBuffer ? Buffer.from(response.data).toString('base64') : response.data ?? {};
+        return { action, data, rawResponse: response, resultObjectType: response.resultObjectType, fields, isList: false };
     }
 
-    return { action, data: response.data, rawResponse: response, fields, isList: false };
+    return { action, data: response.data, rawResponse: response, resultObjectType: response.resultObjectType, fields, isList: false,
+        ...(response.fileWarnings?.length ? { fileWarnings: response.fileWarnings } : {}) };
 }
