@@ -84,7 +84,9 @@ BASE_PATH=/zentao-cli/ bun run build
 
 首页按主题加载 `src/lake.webp` 或 `src/lake-night.webp`。两幅 2172 × 400 的湖景共用相同的岸线，左岸风机的塔底位于图中 (204, 196) 处的树丛里。`index.html` 中的风机 SVG 以 (46, 46) 为轮毂中心。`src/lake.css` 控制叶片匀速旋转，点击后 `src/lake.ts` 在当前角度上叠加转动，沿用湖面的动画循环。
 
-`src/lake.css` 将品牌 SVG 定位在 `src/sailboat.webp` 的主帆上，船身转向时保持标志正向。`src/lake.ts` 让风从轮毂移向船帆，到达后改变帆缘曲线和船速。水面波纹和船尾波纹独立触发，只在底部的 1086 × 32 画布上重绘。湖景移出视口或标签页隐藏时暂停运动。
+湖景宽度超过 1440 像素时，中央画面保持 1440 像素宽，两侧按主题加载 `src/lake-banks.webp` 或 `src/lake-banks-night.webp`。每张图的左端接右岸，右端接左岸，边缘与中央画面重叠 24 像素。更换图片时要保留透明过渡和水线的位置。
+
+`src/lake.css` 将品牌 SVG 定位在 `src/sailboat.webp` 的主帆上，船身转向时保持标志正向。`src/lake.ts` 让风从轮毂移向船帆，到达后改变帆缘曲线和船速。水面波纹和船尾波纹独立触发，只重绘湖面底部的 32 行像素。宽屏下画布从中央的 1086 像素向两侧等量扩展。湖景移出视口或标签页隐藏时暂停运动。
 
 `src/shore.ts` 以原图坐标定位住宅，首次加载夜景时提取三处窗灯和倒影，生成局部遮罩。日间点住宅触发飞鸟，夜间切换对应的遮罩。双塔外环沿 `index.html` 中的 `tower-orbit` 路径反光，`orbit-visible` 遮挡塔身背后的部分。更换湖景素材时需同步校准这些坐标，并检查日夜交界处的天空颜色。
 
@@ -94,7 +96,7 @@ Manrope 与 JetBrains Mono 使用 SIL Open Font License 1.1，Phosphor Icons 使
 
 ## 维护
 
-- 首页结构和演示内容在 `index.html`，Agent 指南数据在 `src/agent-guides.ts`，交互在 `src/main.ts`；视觉方向见 [`DESIGN.md`](./DESIGN.md)，样式和语义 tokens 统一维护在 `src/styles.css`。
+- 首页结构和演示内容在 `index.html`，Agent 指南数据在 `src/agent-guides.ts`，交互在 `src/main.ts`。视觉方向见 [`DESIGN.md`](./DESIGN.md)。`src/base.css` 定义与 CLI 登录和 MCP 接入页共用的变量和控件，网站专用样式在 `src/styles.css`。
 - 修改接入方法时，核对指南 `docs` 中对应客户端的官方文档，以及项目 [`skill install / export`](../src/commands/add-skill.ts)、[`add-mcp`](../src/commands/add-mcp.ts) 命令的实际行为。注意个人与项目目录、客户端配置格式和重启或刷新步骤的差异；保留可追溯的官方来源链接，不将静态构建通过等同于客户端接入已实测。
 - 模块数和操作数由命令参考自动生成。更新示例时用实际 CLI 验证，保留演示数据标识，不引入真实账号或项目数据。
 - 更新字体、图标依赖后，同步 `bun.lock`、对应许可证及第三方资源清单中的版本信息。
