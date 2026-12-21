@@ -253,7 +253,7 @@ pre {
   text-underline-offset: 4px;
 }
 
-/* Query playground */
+/* Homepage hero */
 .home {
   --content-width: 1152px;
 }
@@ -314,19 +314,13 @@ pre {
   position: relative;
   isolation: isolate;
 }
-.terminal::before,
-.hero-demo::after {
+.terminal::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   background: var(--terminal);
   clip-path: var(--panel-cut);
-}
-.hero-demo::after {
-  z-index: -2;
-  background: var(--terminal-edge);
-  transform: translate(8px, 8px);
 }
 .terminal :focus-visible {
   outline-color: var(--terminal-accent);
@@ -371,103 +365,11 @@ pre {
 .terminal-tabs button [data-icon] {
   font-size: 1.25em;
 }
-.demo-label {
-  font-size: var(--text-small);
-  white-space: nowrap;
-}
-.demo-panel h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  font-size: 18px;
-  line-height: 1.5;
-  letter-spacing: -0.015em;
-  margin-top: 16px;
-}
-.demo-panel h2 [data-icon] {
-  font-size: 1.06em;
-  margin-left: -0.2em;
-  color: var(--terminal-accent);
-}
-.demo-panel p {
-  line-height: 1.7;
-  margin: 8px 0 16px;
-  color: var(--terminal-muted);
-}
-.demo-results {
-  --row: 38px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-auto-rows: minmax(var(--row), 1fr);
-  min-height: calc(3 * var(--row));
-}
-.demo-results li {
-  min-height: var(--row);
-  display: grid;
-  grid-template-columns: minmax(4.1em, 20%) 1fr auto;
-  align-items: center;
-  padding-inline: clamp(0px, 1vw, 12px);
-  border-top: 1px solid var(--terminal-line);
-}
-.demo-results code {
-  font-size: 1em;
-  color: var(--terminal-accent);
-  font-weight: 600;
-}
-.demo-results li > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--text-small);
-  color: var(--terminal-ink);
-  min-width: 5em;
-}
-.demo-results [data-icon] {
-  font-size: 1.22em;
-  color: var(--terminal-muted);
-}
-.demo-results .progress,
-.demo-results .progress [data-icon] {
-  color: var(--terminal-accent);
-}
-.demo-tools {
-  position: relative;
-  border-top: 1px solid var(--terminal-line);
-}
-.demo-tools summary,
-.demo-tools > button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-  min-height: 44px;
-  color: var(--terminal-ink);
-}
 .home summary {
   list-style: none;
 }
 .home summary::-webkit-details-marker {
   display: none;
-}
-.demo-tools summary {
-  width: fit-content;
-}
-.demo-tools > button {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-.demo-tools [data-icon] {
-  font-size: 1.3em;
-}
-.demo-tools summary [data-icon] {
-  font-size: 16px;
-  transform: rotate(90deg);
-}
-.demo-tools details[open] summary [data-icon] {
-  transform: rotate(-90deg);
 }
 .terminal .icon-button {
   color: var(--terminal-muted);
@@ -475,17 +377,9 @@ pre {
 .terminal .icon-button:hover {
   background: var(--terminal-line);
 }
-.demo-tools :is(summary, button):hover,
 .terminal .inline-link,
 .terminal .icon-button:hover {
   color: var(--terminal-accent);
-}
-.demo-tools .command-line {
-  background: #041a2b;
-  color: var(--terminal-ink);
-}
-.demo-tools .inline-link {
-  margin: 6px 0 12px;
 }
 
 /* Setup */
@@ -915,9 +809,6 @@ pre {
   font-size: 24px;
   margin-bottom: 12px;
 }
-:root:not(.js-ready) .hero-demo .terminal-bar {
-  min-height: 52px;
-}
 :root:not(.js-ready) .github-link {
   width: auto;
 }
@@ -1198,9 +1089,6 @@ pre {
   .terminal-tabs {
     gap: 14px;
   }
-  .demo-results li {
-    padding: 0;
-  }
   .agent-selector {
     padding-right: 12px;
   }
@@ -1301,9 +1189,6 @@ pre {
   .js-ready .navigation.is-open {
     display: flex;
   }
-  .hero-demo::after {
-    transform: translate(5px, 5px);
-  }
   .hero-content {
     grid-template-columns: minmax(0, 1fr);
     padding-top: clamp(28px, 7vw, 44px);
@@ -1325,17 +1210,9 @@ pre {
   .terminal {
     --pad: clamp(16px, 4vw, 24px);
   }
-  .terminal-tabs button,
-  .demo-tools summary,
-  .demo-tools > button {
+  .terminal-tabs button {
     font-size: 13px;
     min-height: 46px;
-  }
-  .demo-results li {
-    padding-inline: 0;
-  }
-  .demo-panel p {
-    margin-block: 7px 14px;
   }
   .section {
     padding-block: 32px;
@@ -1530,6 +1407,23 @@ pre {
     font-size: 13px;
   }
 }
+/* Leave room for the conversation and the waterline on short phones. */
+@media (max-width: 767px) and (max-height: 799px) {
+  .hero-content {
+    padding-block: clamp(12px, 12vh - 68px, 26px) 4px;
+    gap: clamp(12px, 10vh - 55px, 24px);
+  }
+  .hero-copy h1 {
+    font-size: clamp(34px, min(11.8vw, 5.6vh), 44px);
+  }
+  .hero-copy p {
+    margin-block: 8px 14px;
+    line-height: 1.5;
+  }
+  .hero-actions .button {
+    min-height: 44px;
+  }
+}
 @media (max-width: 510px) {
   .hero-actions {
     display: grid;
@@ -1546,19 +1440,6 @@ pre {
   .terminal-tabs button [data-icon],
   #copy-guide span + span {
     display: none;
-  }
-  .demo-label {
-    font-size: 12px;
-  }
-  .demo-panel h2 {
-    font-size: 16px;
-  }
-  .demo-results li {
-    grid-template-columns: 3.4em 1fr auto;
-  }
-  .demo-results li > span {
-    gap: 6px;
-    min-width: 4.7em;
   }
   .output-demo,
   .command-line {
@@ -1585,17 +1466,6 @@ pre {
   }
   .terminal-tabs {
     gap: 12px;
-  }
-  .demo-panel p,
-  .demo-results li {
-    font-size: 13px;
-  }
-  .demo-results li > span {
-    font-size: 12px;
-  }
-  .demo-tools summary,
-  .demo-tools > button {
-    gap: 4px;
   }
   .guide-client {
     padding-inline: 10px;

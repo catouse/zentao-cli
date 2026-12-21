@@ -1,34 +1,150 @@
+/* The foreground follows the light at the midpoint of sunrise and sunset.
+   The story can change the sky without changing the rest of the page. */
+.hero,
+.home .header.over-hero {
+  color: var(--ink);
+}
+[data-theme="dark"] [data-sky="day"] :is(.hero, .header.over-hero) {
+  --horizon: var(--day-horizon);
+  --sky: #dff4fc;
+  --page: #fff;
+  --border: #cbdfe8;
+  --strong-border: #88acbe;
+  --ink: #0b2a43;
+  --muted: #3d586c;
+  --accent: #155c80;
+  --accent-hover: #0b3a59;
+  --highlight: #174d70;
+  --highlight-hover: #0b3a59;
+  --on-highlight: #fff;
+  --surface: #fff;
+  --surface-soft: #eaf5f9;
+  --accent-soft: #d8eaf0;
+}
+[data-theme="light"] [data-sky="night"] :is(.hero, .header.over-hero) {
+  --horizon: var(--night-horizon);
+  --sky: #051424;
+  --page: #06111e;
+  --border: #243f50;
+  --strong-border: #52798e;
+  --ink: #ecf7fc;
+  --muted: #b8d1df;
+  --accent: #8cd4ee;
+  --accent-hover: #c0ecfc;
+  --highlight: #97d7ed;
+  --highlight-hover: #c0ecfc;
+  --on-highlight: #061b2c;
+  --surface: #0b1e2f;
+  --surface-soft: #10283a;
+  --accent-soft: #163b51;
+}
+[data-sky="night"] .header.over-hero .brand-light,
+[data-sky="day"] .header.over-hero .brand-dark {
+  display: none;
+}
+[data-sky="night"] .header.over-hero .brand-dark,
+[data-sky="day"] .header.over-hero .brand-light {
+  display: block;
+}
 /* Share the first grid row with the demo, from the page top to the lake. */
 .sky {
   grid-area: 1 / 1;
   position: relative;
-  z-index: 1;
+  z-index: 0;
   margin-top: calc(-1 * var(--header-height));
+  margin-bottom: -4px;
   overflow-x: clip;
   pointer-events: none;
   user-select: none;
-  background: linear-gradient(#a5defa, var(--horizon) 98%);
+  background: linear-gradient(#ace2fb, var(--day-horizon) 98%);
 }
-/* Fade the horizon in step with the lake. Keep the copy on a high-contrast sky. */
-.sky::before {
+/* Both skies end in the exact top color of their panorama. Crossfade the
+   whole night sky with the night shore, including the area behind the nav. */
+.night-sky {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#05162b, #071f36 46%, var(--night-horizon) 98%);
+  opacity: 0;
+}
+/* The last row is exactly the height of the panorama. Grade the shore
+   and the lower sky together, behind the headline and conversation. */
+.twilight {
+  grid-area: 2 / 1;
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: overlay;
+}
+.twilight::before {
   content: "";
   position: absolute;
   inset: 0;
-  background-color: var(--horizon);
-  mask-image: linear-gradient(
-    #0003,
-    #0002 48%,
-    #0003 72%,
-    #0006 84%,
-    #000b 93%,
-    #000 100%
+  top: max(-140%, -326px);
+  background: linear-gradient(
+    transparent,
+    #7557aa99 28%,
+    #b55d99 51%,
+    #f46879 68%,
+    #ff8050 79%,
+    #ff9259 84%,
+    #ea7189 99%
   );
 }
-.hero[data-shore="day"] .sky::before {
-  background-color: var(--day-horizon);
+.sunset {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 43% 54%,
+    #ffdc77aa 2%,
+    #ff884c66 7%,
+    transparent 17%
+  );
 }
-.hero[data-shore="night"] .sky::before {
-  background-color: var(--night-horizon);
+/* Follow the stepped ridge below the sun. Only the disc moves, so the
+   glints stay on the waterline throughout sunrise and sunset. */
+.sunset i {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(
+    0 0, 100% 0, 100% 68%, 44.7% 68%, 44.7% 66.5%, 43.8% 66.5%,
+    43.8% 65%, 42.6% 65%, 42.6% 63.5%, 42.1% 63.5%, 42.1% 62%,
+    41.5% 62%, 41.5% 63.5%, 40.8% 63.5%, 40.8% 65%, 0 65%
+  );
+}
+.sun-disc,
+.sunset::after {
+  position: absolute;
+  left: 43%;
+  translate: -50% 0;
+}
+.sun-disc {
+  top: 32%;
+  width: 4.6%;
+  aspect-ratio: 1;
+  background: linear-gradient(#fffde0 20%, #ffea88 60%, #ff9752);
+  clip-path: polygon(
+    32% 0, 68% 0, 68% 5%, 80% 5%, 80% 12%, 88% 12%, 88% 20%, 95% 20%,
+    95% 32%, 100% 32%, 100% 68%, 95% 68%, 95% 80%, 88% 80%, 88% 88%,
+    80% 88%, 80% 95%, 68% 95%, 68% 100%, 32% 100%, 32% 95%, 20% 95%,
+    20% 88%, 12% 88%, 12% 80%, 5% 80%, 5% 68%, 0 68%, 0 32%, 5% 32%,
+    5% 20%, 12% 20%, 12% 12%, 20% 12%, 20% 5%, 32% 5%
+  );
+}
+.sunset::after {
+  content: "";
+  bottom: 0;
+  width: 8%;
+  height: 13%;
+  background:
+    linear-gradient(#ffec92 0 0) 60% 0 / 62% 10%,
+    linear-gradient(#fff2bf 0 0) 24% 23% / 38% 8%,
+    linear-gradient(#ffc869 0 0) 80% 46% / 46% 14%,
+    linear-gradient(#fff0a8 0 0) 35% 67% / 26% 7%,
+    linear-gradient(#ffba7a 0 0) 60% 89% / 32% 6%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 4px #ffaf48);
 }
 .sky-top {
   position: relative;
@@ -118,19 +234,17 @@
 
 /* Night sky. Keep the brightest details out of the reading area. */
 .stars,
-.moon,
-[data-theme="dark"] :is(.airplane, .flock i) {
+.moon {
+  opacity: 0;
+}
+:is(.hero[data-shore="night"], [data-theme="dark"] .hero:not([data-shore])) :is(.airplane, .flock i) {
   opacity: 0;
   visibility: hidden;
 }
-[data-theme="dark"] :is(.stars, .moon) {
+:is(.hero[data-shore="night"], [data-theme="dark"] .hero:not([data-shore])) :is(.night-sky, .stars, .moon) {
   opacity: 1;
-  visibility: visible;
 }
-[data-theme="dark"] .sky {
-  background: linear-gradient(#06152b, #081e38 46%, var(--horizon) 98%);
-}
-[data-theme="dark"] .cloud {
+:is(.hero[data-shore="night"], [data-theme="dark"] .hero:not([data-shore])) .cloud {
   opacity: 0.07;
 }
 .moon {
@@ -265,20 +379,31 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sky::before {
-    transition: background-color 720ms ease-in-out;
+  :root:has(> .home) {
+    transition: background-color 360ms ease-in-out, color 180ms 80ms;
   }
-  .stars,
-  .moon,
-  .cloud,
+  .home {
+    /* Cross the low-contrast middle colors quickly. */
+    --ink-switch: 120ms cubic-bezier(.72, 0, .28, 1);
+  }
+  .hero-copy :is(h1, em, p),
+  .header.over-hero :is(.wordmark, .navigation a, .github-link),
+  .hero-demo :is(.restart, .question p),
+  .hero-actions .button {
+    transition: color var(--ink-switch), transform 160ms;
+  }
+  .hero-actions .button::before,
+  .hero-actions .button-secondary::after,
+  .hero-copy .cursor,
+  .question p::before,
+  .question p::after {
+    transition: background-color var(--ink-switch);
+  }
   .airplane,
   .flock i {
     transition:
       opacity 460ms ease-in-out,
       visibility 460ms;
-  }
-  [data-theme="dark"] :is(.stars, .moon) {
-    transition-delay: 160ms;
   }
   .home .header {
     transition:
@@ -286,6 +411,7 @@
       border-color 160ms;
   }
   .cloud {
+    transition: opacity 1.35s ease-in-out;
     animation: drift 38s ease-in-out -14s infinite alternate;
   }
   .cloud-east {
@@ -326,8 +452,8 @@
   .stars i:last-child {
     animation-delay: -7s;
   }
-  [data-theme="dark"] :is(.airplane, .flock, .flock i),
-  :root:not([data-theme="dark"]) .stars i,
+  :is(.hero[data-shore="night"], [data-theme="dark"] .hero:not([data-shore])) :is(.airplane, .flock, .flock i),
+  .hero[data-shore="day"] .stars i,
   .header:not(.over-hero) + main .sky * {
     animation-play-state: paused;
   }

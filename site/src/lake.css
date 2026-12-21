@@ -1,5 +1,7 @@
 /* Keep the scenery, sailboat and reflection on the same waterline. */
 .lake {
+  grid-area: 2 / 1;
+  z-index: 0;
   container-type: inline-size;
   overflow: clip;
   pointer-events: none;
@@ -11,15 +13,135 @@
   position: relative;
   isolation: isolate;
   aspect-ratio: 2172 / 400;
-  background: url("./lake.webp") center bottom / 100% 100% no-repeat;
 }
-[data-theme="dark"] .hero:not([data-shore]) .lake-scene,
-.hero[data-shore="night"] .lake-scene:not(.has-day) {
+.panorama {
+  position: absolute;
+  inset: 0;
+  background: url("./lake.webp") center bottom / 100% 100% no-repeat;
+  /* Give both panoramas a single edge over the sky, even at fractional
+     row heights. The boat and its speech bubble stay outside the crop. */
+  mask-image: linear-gradient(transparent 1px, #000 3px);
+  mask-clip: no-clip;
+}
+/* The original film has three matching strips in the 2172 × 400 panorama.
+   Keep the completed lake as the default, including when scripting is off. */
+.town-work,
+.town-work i {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.town-work {
+  display: none;
+}
+.lake-scene.has-day[data-stage] .town-work {
+  display: block;
+}
+.town-work i {
+  background-size: 100% 100%;
+}
+.town-work .meadow {
+  top: 60%;
+  left: 16.943%;
+  width: 14.733%;
+  background-image: url("./lake-meadow.webp");
+}
+.town-work :is(.hills, .pavilions) {
+  left: 69.245%;
+  width: 28.729%;
+}
+.town-work .hills {
+  background-image: url("./lake-hills.webp");
+}
+.town-work .pavilions {
+  background-image: url("./lake-halls.webp");
+}
+/* A manual theme change can happen before the evening in the script.
+   Tint the same clearings and let the lit roofs show below the tree line. */
+.night-shore .town-work {
+  mask-image: linear-gradient(
+    90deg, transparent 17%, black 18.5% 28%, transparent 31% 69%,
+    black 73% 95%, transparent 98%
+  );
+}
+.night-shore .town-work i {
+  background-color: #124460;
+  background-blend-mode: multiply;
+}
+.night-shore .town-work :is(.hills, .pavilions)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--night-horizon) 48%, transparent 65%);
+}
+.night-shore .pavilions {
+  clip-path: polygon(
+    42% 0, 82% 0, 82% 51%, 75% 57%, 75% 61%, 69% 65%, 72% 70%,
+    64% 73%, 58% 73%, 54% 69%, 46% 73%, 45% 66%, 42% 58%
+  );
+}
+:is([data-stage="halls"], [data-stage="buildings"]) .hills,
+[data-stage="buildings"] :is(.meadow, .pavilions) {
+  opacity: 0;
+}
+[data-stage="morning"] .wind-turbine {
+  visibility: hidden;
+}
+.lake-scene[data-stage] button:disabled,
+.east-halls:disabled path {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stage="morning"] .town-work {
+    animation: survey-land 560ms ease-out;
+  }
+  [data-stage="wind"] .wind-turbine {
+    transform-origin: 50% 100%;
+    animation: install-turbine 510ms steps(12) backwards;
+  }
+  [data-stage="halls"] .hills {
+    transition: opacity 180ms;
+  }
+  /* Feather the moving edge so trees recede behind the rising towers. */
+  [data-stage="buildings"] :is(.meadow, .pavilions) {
+    mask-image: linear-gradient(black 42%, transparent 58%);
+    mask-size: 100% 240%;
+    mask-repeat: no-repeat;
+    animation: raise-buildings 850ms steps(20) both;
+  }
+  [data-stage="buildings"] .pavilions {
+    animation-duration: 1.25s;
+    animation-delay: 600ms;
+  }
+}
+@keyframes survey-land {
+  from { opacity: 0; }
+}
+@keyframes install-turbine {
+  from { scale: 0.4; opacity: 0; }
+}
+@keyframes raise-buildings {
+  from { mask-position: 0 0; opacity: 1; }
+  to { mask-position: 0 100%; opacity: 1; }
+}
+.lake-effects {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+[data-theme="dark"] .hero:not([data-shore]) .panorama,
+.hero[data-shore="night"] .lake-scene:not(.has-day) .panorama {
   --banks: var(--night-banks);
   background-image: url("./lake-night.webp");
 }
 .night-shore,
 .night-shore :is(img, canvas),
+.window-glow,
+.east-halls,
+.east-halls svg,
 .lake-scene [data-house],
 .twin-towers,
 .roof-birds,
@@ -72,7 +194,8 @@
   outline-offset: 2px;
 }
 /* Expand touch targets behind the artwork so adjacent targets keep their edges. */
-.lake-scene [data-house]::before {
+.lake-scene [data-house]::before,
+.east-halls::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -88,7 +211,9 @@
   opacity: 0;
 }
 .roof-birds.flying,
-.twin-towers.sweeping svg {
+.twin-towers.sweeping svg,
+.twin-towers.sweeping ~ .window-glow,
+.east-halls.sweeping path {
   animation: shore-glimpse 320ms ease-out;
 }
 .roof-birds i {
@@ -125,17 +250,48 @@
 .hero[data-shore="night"] .twin-towers svg {
   filter: drop-shadow(0 0 3px #18dbff);
 }
+.window-glow {
+  opacity: 0;
+  filter: drop-shadow(0 0 4px #ffb52c) drop-shadow(0 0 8px #ffbc45b3);
+}
+/* Keep the clickable strip at roof level, below the orbit of the towers.
+   The spire extends above it in the original panorama. */
+.east-halls {
+  left: 72.928%;
+  width: 23.389%;
+  top: 58%;
+  height: 27.5%;
+}
+.east-halls svg {
+  width: 100%;
+  left: 0;
+  bottom: 0;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px #00b7fa);
+}
+.east-halls path {
+  opacity: 0;
+  fill: #70f4ff;
+  fill-opacity: 0.38;
+  stroke: white;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  pointer-events: visiblePainted;
+}
 .lake-breeze {
   top: 0;
   left: 0;
   translate: -50% -50%;
   width: max(42px, 6.6%);
-  color: white;
-  filter: drop-shadow(0 1px #52abce66);
+  color: #33799f;
+  filter: drop-shadow(0 1px #ffffffb3);
   opacity: 0;
 }
 .hero[data-shore="night"] .lake-breeze {
   color: #afe3f6;
+  filter: drop-shadow(0 1px #52abce66);
 }
 .mainsail {
   overflow: visible;
@@ -168,17 +324,17 @@
   transform: rotate(-18deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .has-day .night-shore {
-    transition: opacity 720ms ease-in-out;
-  }
   .night-shore :is(canvas, .hill-reflection) {
     transition: opacity 220ms ease-out;
   }
-  .wind-turbine {
-    transition: color 480ms;
+  .wind-turbine,
+  .wind-turbine [fill] {
+    transition: color 1.35s, fill 1.35s;
   }
-  .sailboat-art {
-    transition: filter 480ms;
+  .sailboat-art,
+  .sailor img,
+  .chat-invite {
+    transition: filter 1.35s;
   }
   .roof-birds.flying {
     animation: leave-roof 1.65s ease-out;
@@ -190,9 +346,13 @@
     animation-delay: -220ms;
   }
   .twin-towers.sweeping svg {
-    animation: circle-towers 1.45s linear;
+    animation: circle-towers 1.45s 540ms linear;
   }
-  .lake-scene:not(.in-view) :is(.flying, .flying i, .sweeping svg) {
+  .twin-towers.sweeping ~ .window-glow {
+    animation: light-windows 1.6s var(--delay) ease-out;
+  }
+  .lake-scene:not(.in-view)
+    :is(.flying, .flying i, .sweeping svg, .sweeping path, .window-glow) {
     animation-play-state: paused;
   }
   .rotor {
@@ -206,6 +366,16 @@
 @keyframes shore-glimpse {
   45% {
     opacity: 0.85;
+  }
+}
+@keyframes light-windows {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  16%,
+  62% {
+    opacity: 0.95;
   }
 }
 @keyframes leave-roof {
@@ -265,11 +435,58 @@
 .lake-scene :is(.lake-water, .wind-turbine):focus-visible {
   outline-offset: -2px;
 }
-.sailboat {
+/* The invitation travels with the hull but never mirrors when it turns. */
+.boat-position {
   position: absolute;
   left: 50%;
   bottom: 12%;
   translate: -50% 0;
+}
+.chat-invite {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 64%;
+  width: clamp(64px, 5.8vw, 84px);
+  color: #092a42;
+  filter: drop-shadow(0 3px 0 #072a4733);
+}
+.chat-invite svg {
+  display: block;
+  width: 100%;
+  fill: currentColor;
+}
+.chat-invite:is(:hover, :focus-visible) {
+  color: #007da2;
+}
+.chat-invite:active svg {
+  translate: 0 2px;
+}
+.hero[data-shore="night"] .chat-invite {
+  filter: drop-shadow(0 0 8px #75d8ff66);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-invite svg {
+    transform-origin: 20% 100%;
+    transition: scale 150ms ease-out;
+  }
+  .chat-invite:is(:hover, :focus-visible) svg {
+    scale: 1.08;
+  }
+  .chat-invite rect {
+    animation: invite-dot 1.35s steps(4) infinite paused;
+  }
+  .chat-invite rect:nth-of-type(2) { animation-delay: 150ms; }
+  .chat-invite rect:nth-of-type(3) { animation-delay: 300ms; }
+  .in-view .chat-invite rect {
+    animation-play-state: running;
+  }
+}
+@keyframes invite-dot {
+  0%, 40%, 100% { transform: none; opacity: 0.68; }
+  20% { transform: translateY(-2px); opacity: 1; }
+}
+.sailboat {
+  position: relative;
   min-width: 44px;
   min-height: 44px;
   display: grid;
@@ -301,12 +518,70 @@
   object-fit: contain;
   translate: -50% -50%;
 }
-/* Mirror the boat and counter-mirror the mark on its mainsail. */
-.sailboat.facing-left :is(.sailboat-art, .sailboat-emblem) {
+/* Keep the forward sail and replace the aft sail with the operator.
+   The original pennant and hull point in opposite directions. */
+.sailboat-art > img:first-child {
+  clip-path: inset(0 37.5% 24% 0);
+}
+.sailboat-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("./sailboat.webp") center / contain no-repeat;
+  clip-path: inset(75% 0 0);
+}
+.sailboat-art::after,
+.sailboat.facing-right :is(.sailboat-art, .sailboat-emblem) {
   scale: -1 1;
 }
 .hero[data-shore="night"] .sailboat-art {
   filter: brightness(0.9) drop-shadow(0 1px 1px #7ee4ff80);
+}
+.sailor {
+  position: absolute;
+  right: 0;
+  bottom: 25%;
+  width: 37.5%;
+}
+.sailor svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hero[data-shore="night"] .sailor img {
+  filter: brightness(1.4) drop-shadow(0 -1px #84d9f48c);
+}
+.screen-light {
+  opacity: 0;
+  filter: drop-shadow(0 0 2px #52ddff);
+}
+.accepted .screen-light {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sailor .typing {
+    animation: type-on-deck 6s steps(1, end) infinite paused;
+  }
+  .in-view:not(.accepted) .typing {
+    animation-play-state: running;
+  }
+  .screen-light {
+    transition: opacity 220ms;
+  }
+}
+@keyframes type-on-deck {
+  12%,
+  19%,
+  61% {
+    translate: 0 -1px;
+  }
+  15%,
+  22%,
+  64% {
+    translate: none;
+  }
 }
 /* Keep the interactive panorama centered. Reveal the two ends of one
    continuous strip, overlapping its feathered edges with the original. */
@@ -316,8 +591,8 @@
     margin-inline: auto;
     --overlap: 24px;
   }
-  :is(.lake-scene, .night-shore:not(:empty))::before,
-  :is(.lake-scene, .night-shore:not(:empty))::after {
+  :is(.panorama, .night-shore:not(:empty))::before,
+  :is(.panorama, .night-shore:not(:empty))::after {
     content: "";
     position: absolute;
     inset-block: 0;
@@ -326,15 +601,15 @@
     background-size: 3840px 100%;
     background-repeat: repeat-x;
   }
-  :is(.lake-scene, .night-shore)::before {
+  :is(.panorama, .night-shore)::before {
     right: calc(100% - var(--overlap));
     background-position: right bottom;
   }
-  :is(.lake-scene, .night-shore)::after {
+  :is(.panorama, .night-shore)::after {
     left: calc(100% - var(--overlap));
   }
-  .lake-scene::before,
-  .lake-scene::after {
+  .panorama::before,
+  .panorama::after {
     z-index: -1;
   }
   .night-shore::before,
@@ -344,6 +619,15 @@
   .lake-water {
     left: calc(50% - 50cqw);
     width: 100cqw;
+  }
+}
+@media (max-width: 767px) {
+  /* The bubble can rise into the sky. Keep twilight over both layers. */
+  .hero-content:has(.hero-demo[inert]) {
+    z-index: 0;
+  }
+  .hero:has(.hero-demo[inert]) .lake {
+    overflow-y: visible;
   }
 }
 @media (max-width: 600px) {
