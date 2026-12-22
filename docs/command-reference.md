@@ -58,6 +58,23 @@ zentao mcp serve --read-only --modules product,story,task,bug
 zentao mcp serve --transport http --url https://zentao.example.com
 ```
 
+<a id="skill-updates"></a>
+## 更新已安装的技能
+
+```bash
+zentao skill update --check             # 只检查版本和本地修改
+zentao skill update                     # 确认后更新所有 Agent 已安装的技能
+zentao skill update codex               # 只更新 Codex
+zentao skill update --yes               # 跳过确认，只更新可校验且未修改的技能
+zentao self update --with-skills --yes  # 同时升级包管理器安装的 CLI 和技能
+```
+
+`skill update` 按每个技能的 `metadata.version` 与 CLI 内置版本比较，检查和更新都无需联网。版本相同或更高、文件被修改或删除、新文件与本地文件重名时都会跳过。更新保留用户添加的其他文件。`skill export` 导出的目录需自行维护。
+
+旧版安装没有文件摘要，首次更新需在终端单独确认。`--yes` 会跳过这些技能。脚本可用 `zentao skill update --check --format=json` 查看状态，`outdated` 表示可更新，`unverified` 表示需要手动确认，`modified` 表示检测到本地改动。
+
+交互执行 `zentao self update` 升级成功后，CLI 会询问是否同时更新技能。单独使用 `self update --yes` 只升级 CLI。通过 npm、Bun 或替换离线版升级后，首次交互运行会检查本地技能，每个 CLI 版本最多提醒一次。JSON、raw、Shell 补全、MCP 和非交互调用不显示提醒。
+
 <a id="data-options"></a>
 ## 分页与输出
 
@@ -100,7 +117,7 @@ MCP 保留 structuredContent/outputSchema 与执行时策略检查。知识 POST
 
 ## 覆盖范围
 
-开发版本 CLI **0.7.0** / SDK **0.9.10**，15 个内置一级命令、43 个模块、370 个业务动作。数量、参数和实际 Commander 命令来自同一注册表。
+开发版本 CLI **0.7.0** / SDK **0.9.11**，15 个内置一级命令、43 个模块、370 个业务动作。数量、参数和实际 Commander 命令来自同一注册表。
 
 <a id="global-options"></a>
 
@@ -557,14 +574,15 @@ Options:
 ```text
 Usage: zentao skill [options] [command]
 
-安装或导出技能
+安装、更新或导出技能
 
 Options:
-  -h, --help          显示命令帮助
+  -h, --help                显示命令帮助
 
 Commands:
-  install [agent]     安装技能到指定 Agent
-  export <directory>  导出技能到指定目录
+  install [agent]           安装技能到指定 Agent
+  update [options] [agent]  用 CLI 内置版本更新已安装的技能
+  export <directory>        导出技能到指定目录
 ```
 
 <a id="command-skill-install"></a>
@@ -580,6 +598,25 @@ Arguments:
   agent       claude-code|cursor|cherry-studio|codex|opencode|vscode|antigravity|gemini|all
 
 Options:
+  -h, --help  显示命令帮助
+```
+
+<a id="command-skill-update"></a>
+
+## zentao skill update
+
+```text
+Usage: zentao skill update [options] [agent]
+
+用 CLI 内置版本更新已安装的技能
+
+Arguments:
+  agent       claude-code|cursor|cherry-studio|codex|opencode|vscode|antigravity|gemini|all
+              (default: "all")
+
+Options:
+  --check     仅检查版本和本地修改
+  -y, --yes   跳过确认，仅更新有摘要且未修改的技能
   -h, --help  显示命令帮助
 ```
 
@@ -722,8 +759,9 @@ Usage: zentao self update [options]
 检查并升级 CLI 到最新版本
 
 Options:
-  -y, --yes   跳过确认，直接升级
-  -h, --help  显示命令帮助
+  -y, --yes      跳过确认，直接升级
+  --with-skills  同时更新已安装的技能
+  -h, --help     显示命令帮助
 ```
 
 <a id="module-user"></a>
@@ -8167,8 +8205,9 @@ Options:
   --file <value>          本地文件路径，将按 multipart/form-data 上传（必填）
   --object-type <value>   关联对象类型(bug 缺陷 | story 需求 | task 任务 | testcase 用例)
   --object-id <value>     关联对象ID
-  --extra <value>         附件标记，默认为空字符串（普通附件），编辑器图片用 editor。23.0 / biz14.0 /
-                          max9.0 / ipd6.0 起支持
+  --extra <value>         附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK
+                          自动隔离每个附件。编辑器图片用 editor。需 23.0 / biz14.0 / max9.0 /
+                          ipd6.0 或更新版本
   --data <json|@file|@->  JSON 对象、文件或显式标准输入
   -h, --help              显示命令帮助
 ```
@@ -8183,7 +8222,7 @@ Options:
 | --file | file | body | string | 是 | — | 本地文件路径，将按 multipart/form-data 上传<br>{"format":"binary"} |
 | --object-type | objectType | body | string | 否 | — | 关联对象类型(bug 缺陷 \| story 需求 \| task 任务 \| testcase 用例)<br>{} |
 | --object-id | objectID | body | integer | 否 | — | 关联对象ID<br>{"format":"int32"} |
-| --extra | extra | body | string | 否 | "" | 附件标记，默认为空字符串（普通附件），编辑器图片用 editor。23.0 / biz14.0 / max9.0 / ipd6.0 起支持<br>{"options":[{"value":"","label":"普通附件"},{"value":"editor","label":"文档编辑器图片"}]} |
+| --extra | extra | body | string | 否 | "" | 附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK 自动隔离每个附件。编辑器图片用 editor。需 23.0 / biz14.0 / max9.0 / ipd6.0 或更新版本<br>{"options":[{"value":"","label":"普通附件"},{"value":"editor","label":"文档编辑器图片"}]} |
 
 <a id="action-file-update"></a>
 
