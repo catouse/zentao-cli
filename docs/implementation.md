@@ -20,7 +20,7 @@ CLI 负责命令、认证、配置、渲染与 MCP。HTTP、模块注册表、�
 
 ## 执行、分页与输出
 
-`executor.ts` 调用 SDK request；根据动作能力设置页码和页大小。单页是默认行为；全量模式显式遍历、检测停滞和不完整分页，聚合后统一过滤、排序、字段摘取与截断。原生 limit 与最终 max-items 分开。
+`executor.ts` 默认调用 SDK 的 `request()` 获取一页。CLI 的 `--all` 和 MCP 的 `all: true` 共用 `iteratePages()`。SDK 校验单页数据和页码，执行层检查总数、页大小、实际条数和相邻重复页，聚合后再统一处理。服务端的 `limit` 与 CLI 的 `--max-items` 分开生效。
 
 CLI JSON 成功为 `{ok,data,meta}`，失败为 `{ok:false,error}`。JSON 默认保留 HTML；终端表格默认精简列并标记截断，Markdown 和 JSON 不截断。raw 保留服务器业务响应，拒绝批量与本地加工。结果写 stdout，诊断写 stderr；quiet 保留结果。
 
@@ -36,7 +36,7 @@ MCP 保留逐请求上下文与 structuredContent/outputSchema。并发认证使
 
 凭证仅取自当前请求的 `token` 或 `Authorization: Bearer` 请求头；缺失、重复或格式错误的凭证被拒绝。远程模式不进入 CLI 的环境凭证和本地 Profile 选择流程，不保存 Token，不开放 `zentao_switch_profile`。MCP 上下文单独提供 client、业务配置和站点信息。HTTP 的 `zentao_profile` 通过 `my/profile` 查询当前请求的 Token 所属账号。低于 23.0、biz14.0、max9.0、ipd6.0 的对应系列版本缺少该接口，工具返回 `account=null`、`user=null`、`userFound=false`。
 
-HTTP 模式强制关闭本地文件上传能力。现有 `file/create` 的文件参数是服务端本地路径，SDK 会读取该路径，因此 multipart/本地路径上传操作在获取业务认证上下文和调用 SDK 前被拒绝，动作帮助的 `available` 同步为 `false`。CLI 和 stdio 仍可上传本地文件；附件更新、删除等操作不受此限制。
+HTTP 模式强制关闭本地文件上传能力。现有 `file/create` 的文件参数是服务端本地路径，SDK 会读取该路径，因此 multipart/本地路径上传操作在获取业务认证上下文和调用 SDK 前被拒绝，动作帮助的 `available` 同步为 `false`。CLI 和 stdio MCP 通过 SDK 注册表将 `file/create` 的最低版本设为支持附件批次隔离的 23.0 / biz14.0 / max9.0 / ipd6.0。附件更新、删除等操作保留各自的版本要求。
 
 通过 HTTP MCP 保存富文本时，如果提交或自动补全的图片需要读取本机文件，整次保存会在读取文件前终止。站内图片链接和 HTTP(S) 图片可继续使用。
 

@@ -5,8 +5,8 @@ import { resolveData } from '../utils/stdin.js';
 import { getMarkdownRenderer } from '../utils/markdown.js';
 import { normalizeActionParams } from './params.js';
 import { actionContract, paginationFields } from './contract.js';
-import { batchTargets, targetId } from './targets.js';
-import { isFileGid, type ValueSchema } from './validation.js';
+import { batchTargets } from './targets.js';
+import { isFileGid, validateAllPages, type ValueSchema } from './validation.js';
 import { supportsFileUrl } from './file-url.js';
 
 function invalid(option: string, reason: string): never { throw new ZentaoError('E2009', { option, reason }); }
@@ -27,7 +27,7 @@ export function cliActionContract(mod: ModuleDefinition, action: ModuleAction, d
         const requestBody = structuredClone(action.requestBody!);
         const { extra } = requestBody.schema.properties as { extra: ModuleActionParam };
         extra.defaultValue = defaultFileExtra;
-        extra.description = '附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK 自动隔离每个附件。编辑器图片用 editor。需 23.0 / biz14.0 / max9.0 / ipd6.0 或更新版本';
+        extra.description = '附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK 自动隔离每个附件。编辑器图片用 editor。';
         action = { ...action, requestBody };
     }
     return actionContract(mod, action, definitions);
@@ -170,7 +170,7 @@ export async function prepareCliParams(mod: ModuleDefinition, action: ModuleActi
         if (options.page !== undefined) assign(pagination.page.name, parseCliValue(options.page, pagination.page));
         if (options.recPerPage !== undefined) assign(pagination.size.name, parseCliValue(options.recPerPage, pagination.size));
     }
-    if (options.all && pagination && (params[pagination.page.name] !== undefined || (params.data as Record<string, unknown> | undefined)?.[pagination.page.name] !== undefined)) invalid('all/page', '--all 与 --page 不能同时使用');
+    if (options.all) validateAllPages(pagination?.page.name, params);
     if (options.maxItems !== undefined && (!/^\d+$/.test(options.maxItems) || !Number.isSafeInteger(Number(options.maxItems)) || Number(options.maxItems) < 1)) invalid('max-items', '必须为正安全整数');
     const ids = batchTargets(action, params, options.ids);
     const aliases: Record<string, number> = {};
@@ -180,8 +180,7 @@ export async function prepareCliParams(mod: ModuleDefinition, action: ModuleActi
             delete params[name];
         }
     }
-    const normalized = normalizeActionParams(mod, action, { ...aliases, url, params: ids ? { ...params, [targetId(action)!]: ids[0] } : params }, checkFileUrlSite);
+    const normalized = normalizeActionParams(mod, action, { ...aliases, url, params, ids }, checkFileUrlSite);
     if (options.markdown !== undefined) await convertMarkdownInput(mod.name, contract.markdownFields, options.markdown, normalized);
-    if (ids) delete normalized[targetId(action)!];
     return normalized;
 }

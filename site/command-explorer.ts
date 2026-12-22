@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { Contract } from "../scripts/command-composer.js";
 
 const sourceUrl = "https://zentao-cli.invalid/docs/command-reference.html";
 const explorerStylePath = new URL("./src/explorer.css", import.meta.url);
@@ -12,6 +13,8 @@ type CommandEntry = {
   description: string;
   type: string;
   html: string;
+  help?: string;
+  contract?: Contract;
 };
 
 export function readCommandReference(source: string) {
@@ -55,7 +58,7 @@ function siteDocumentationLink(href: string): string {
   const markdown = path.match(/^\/docs\/([a-z0-9-]+)\.md$/i);
   const page =
     path === "/README.md"
-      ? "index.html"
+      ? "overview.html"
       : path === "/CHANGES.md"
         ? "changelog.html"
         : path === "/docs/command-reference.html"
@@ -95,127 +98,62 @@ export function linkRepositoryReport(
   );
 }
 
-function plainText(value: string) {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-}
-
-// Make simple SDK constraints readable. Preserve unfamiliar schemas verbatim.
-function renderConstraint(original: string, encoded: string) {
-  if (encoded === "{}") return "";
-  const escape = (value: string) =>
-    String(value)
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-  try {
-    const data = JSON.parse(plainText(encoded));
-    if (Object.keys(data).length !== 1) return original;
-    if (typeof data.format === "string")
-      return `<br>格式 <code>${escape(data.format)}</code>`;
-    if (
-      !Array.isArray(data.options) ||
-      !data.options.length ||
-      !data.options.every(
-        (option: Record<string, unknown>) =>
-          Object.keys(option).length === 2 &&
-          ["string", "number", "boolean"].includes(typeof option.value) &&
-          typeof option.label === "string",
-      )
-    )
-      return original;
-    return (
-      "<br>" +
-      data.options
-        .map(
-          ({ value, label }: { value: string; label: string }) =>
-            `<code>${escape(value)}</code> ${escape(label)}`,
-        )
-        .join("、")
+/** Every page carries the same header, with its own section marked. */
+function explorerHeader(template: string) {
+  const header = template.match(/<header class="header">[\s\S]*?<\/header>/)?.[0];
+  if (!header) throw new Error("Missing documentation header");
+  return header
+    .replace(' aria-current="page"', "")
+    .replace(
+      '<a href="./command-explorer.html"',
+      '<a href="./command-explorer.html" aria-current="page"',
     );
-  } catch {
-    return original;
-  }
-}
-
-// The generated reader repeats the command as its description. The first
-// paragraph of the CLI help carries the actual summary, in the same release.
-function adaptEntry(entry: CommandEntry) {
-  let html = rewriteDocumentationLinks(entry.html);
-  if (html.includes("<th>参数</th><th>JSON 字段</th>")) {
-    html = html
-      .replace("<table>", '<table class="action-parameters">')
-      .replace(/<br>(\{[^<]*\})(?=<\/td>)/g, renderConstraint);
-  }
-  const help = html.match(
-    /^<pre><code class="language-text">Usage: [^\n]+\n\n([^\n]+)[\s\S]*?<\/code><\/pre>/,
-  );
-  if (entry.description === entry.title) {
-    entry.description =
-      help && entry.type !== "overview"
-        ? plainText(help[1]).replace(/（最低版本：.*?）$/, "")
-        : "";
-  }
-  if (!help || !/<table\b/.test(html)) return html;
-  // Put the filterable parameter table first, keeping full --help copyable.
-  return `${html.slice(help[0].length)}<details class="full-help"><summary>完整命令帮助</summary>${help[0]}</details>`;
 }
 
 /** Adapt the self-contained reference reader without replacing its search UI. */
 export function renderCommandExplorer(
   source: string,
+  template: string,
   headAssets: string,
   repository?: string | null,
 ): string {
   let html = source.replace(referenceData, (_match, opening, json, closing) => {
     const data = JSON.parse(json) as { entries: CommandEntry[] };
     for (const entry of data.entries) {
-      entry.html = linkRepositoryReport(adaptEntry(entry), repository);
+      entry.html = linkRepositoryReport(
+        rewriteDocumentationLinks(entry.html),
+        repository,
+      );
     }
     // Keep embedded HTML inert until the reader deliberately renders an entry.
     return `${opening}${JSON.stringify(data).replace(/</g, "\\u003c")}${closing}`;
   });
 
-  html = rewriteDocumentationLinks(html).replace(
-    /(<input id="search"[^>]*placeholder=")[^"]*"/,
-    '$1搜索命令、参数或说明"',
-  );
-  // The site owns both the theme control and its event handlers.
-  html = html.replace(
-    /<div class="appearance">[\s\S]*?<\/div>/,
-    `<div class="appearance"><button class="icon-button theme-toggle" type="button" aria-label="切换深色模式" hidden></button></div>`,
-  );
+  // The shared header holds the site search. The reader's own field narrows the
+  // list below it, so it moves to that column.
+  const filter = html.match(/<div class="search-box">[\s\S]*?<\/div>/)?.[0];
+  if (!filter) throw new Error("Missing command filter");
+  html = rewriteDocumentationLinks(html)
+    .replace(/<header class="topbar">[\s\S]*?<\/header>/, () =>
+      explorerHeader(template),
+    )
+    .replace(
+      '<div class="filter-row">',
+      () =>
+        `${filter.replace(/(<input id="search"[^>]*placeholder=")[^"]*"/, '$1筛选命令、参数或说明"')}<div class="filter-row">`,
+    );
   html = html.replace(
     /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi,
     (match, opening, script, closing) => {
       if (/\btype=["']application\/json["']/i.test(opening)) return match;
-      const updated = script
-        .replace(
-          /const systemTheme = matchMedia\([^;]*;[\s\S]*?^\s*applyTheme\(\);/m,
-          "",
-        )
-        .replace(
-          // Select the relevant module when arriving from a guide or search.
-          "let scope = 'all';",
-          `let scope = /^#(?:module|action)-/.test(location.hash) ? byId.get(location.hash.slice(1))?.group || 'all' : 'all';
-          if (scope !== 'all') document.addEventListener('DOMContentLoaded', () => {
-            for (const item of document.querySelectorAll('[aria-current="true"]')) {
-              item.scrollIntoView({ block: 'nearest' });
-            }
-          });`,
-        );
+      const updated = script.replace(
+        /const systemTheme = matchMedia\([^;]*;[\s\S]*?^\s*applyTheme\(\);/m,
+        "",
+      );
       return `${opening}${updated}${closing}`;
     },
   );
 
-  html = html.replace(
-    /<div class="brand">[\s\S]*?<\/div>/,
-    `<a class="wordmark" href="../index.html" aria-label="ZenTao CLI 首页"><img class="brand-light" src="../brand/pixel-tao-terminal-blue.svg" alt="" width="36" height="36"><img class="brand-dark" src="../brand/pixel-tao-reverse.svg" alt="" width="36" height="36"><span>ZenTao CLI</span></a><nav class="site-links" aria-label="网站导航"><a href="./index.html">文档</a><a href="./command-reference.html"><span>完整</span>命令参考</a></nav>`,
-  );
   // Keep the reference reader's layout and behavior, with the site as token owner.
   html = html.replace(/<style>([\s\S]*?)<\/style>/, (_match, css: string) => {
     const layout = css.replace(
@@ -239,7 +177,7 @@ export function renderCommandExplorer(
   );
   html = html.replace(
     /<noscript>[\s\S]*?<\/noscript>/,
-    '<p class="reader-fallback">交互筛选需要 JavaScript。<a href="./command-reference.html">查看完整命令参考</a></p>',
+    '<p class="reader-fallback">交互筛选需要 JavaScript。<a href="./command-reference.html">查看完整命令参考</a></p><div id="copy-status" class="copy-status" role="status" aria-live="polite" aria-atomic="true"></div>',
   );
 
   return html;

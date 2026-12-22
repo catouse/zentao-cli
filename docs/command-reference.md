@@ -182,17 +182,19 @@ Usage: zentao login [options]
 登录禅道服务
 
 Options:
-  -s, --server <url>         禅道服务地址
-  -u, --user <account>       用户名
-  -p, --password <password>  密码
-  -t, --token <token>        Token
-  --use-env                  强制使用环境变量登录
-  --web                      通过本机浏览器页面登录
-  --no-open                  仅输出浏览器登录链接，由调用方打开（需 --web）
-  --select                   登录成功后将该账号设为当前配置 (default: true)
-  --message <text>           自定义浏览器登录页面的副标题提示语
-  --no-browser               使用终端交互登录，不打开浏览器
-  -h, --help                 显示命令帮助
+  -s, --server <url>           禅道服务地址
+  -u, --user <account>         用户名
+  -p, --password <password>    密码
+  -t, --token <token>          Token
+  --basic-user <username>      反向代理 HTTP Basic 用户名
+  --basic-password <password>  反向代理 HTTP Basic 密码
+  --use-env                    强制使用环境变量登录
+  --web                        通过本机浏览器页面登录
+  --no-open                    仅输出浏览器登录链接，由调用方打开（需 --web）
+  --select                     登录成功后将该账号设为当前配置 (default: true)
+  --message <text>             自定义浏览器登录页面的副标题提示语
+  --no-browser                 使用终端交互登录，不打开浏览器
+  -h, --help                   显示命令帮助
 ```
 
 <a id="command-logout"></a>
@@ -258,17 +260,19 @@ Usage: zentao auth login [options]
 登录禅道服务
 
 Options:
-  -s, --server <url>         禅道服务地址
-  -u, --user <account>       用户名
-  -p, --password <password>  密码
-  -t, --token <token>        Token
-  --use-env                  强制使用环境变量登录
-  --web                      通过本机浏览器页面登录
-  --no-open                  仅输出浏览器登录链接，由调用方打开（需 --web）
-  --select                   登录成功后将该账号设为当前配置
-  --message <text>           自定义浏览器登录页面的副标题提示语
-  --no-browser               使用终端交互登录，不打开浏览器
-  -h, --help                 显示命令帮助
+  -s, --server <url>           禅道服务地址
+  -u, --user <account>         用户名
+  -p, --password <password>    密码
+  -t, --token <token>          Token
+  --basic-user <username>      反向代理 HTTP Basic 用户名
+  --basic-password <password>  反向代理 HTTP Basic 密码
+  --use-env                    强制使用环境变量登录
+  --web                        通过本机浏览器页面登录
+  --no-open                    仅输出浏览器登录链接，由调用方打开（需 --web）
+  --select                     登录成功后将该账号设为当前配置
+  --message <text>             自定义浏览器登录页面的副标题提示语
+  --no-browser                 使用终端交互登录，不打开浏览器
+  -h, --help                   显示命令帮助
 ```
 
 <a id="command-auth-logout"></a>
@@ -8526,8 +8530,8 @@ Options:
 
 Commands:
   props                      返回对象字段定义（离线）
-  create [options]           上传附件，使用【表单formdata】方式提交，不支持json（最低版本：22.0 / biz13.0
-                             / max8.0 / ipd5.0）
+  create [options]           上传附件，使用【表单formdata】方式提交，不支持json（最低版本：23.0 / biz14.0
+                             / max9.0 / ipd6.0）
   update [options] [target]  编辑附件，修改附件的名称（最低版本：22.5 / biz13.5 / max8.5 / ipd5.5）
   delete [options] [target]  删除附件（最低版本：22.0 / biz13.0 / max8.0 / ipd5.0）
   get [options] [target]     获取附件信息（最低版本：22.5 / biz13.5 / max8.5 / ipd5.5）
@@ -8541,7 +8545,7 @@ Commands:
 ```text
 Usage: zentao file create [options]
 
-上传附件，使用【表单formdata】方式提交，不支持json（最低版本：22.0 / biz13.0 / max8.0 / ipd5.0）
+上传附件，使用【表单formdata】方式提交，不支持json（最低版本：23.0 / biz14.0 / max9.0 / ipd6.0）
 
 Options:
   --uid <value>           本次对象保存的唯一上传批次，以同一 Token 和 uid 保存对象时绑定图片。需 23.0 /
@@ -8550,13 +8554,12 @@ Options:
   --object-type <value>   关联对象类型(bug 缺陷 | story 需求 | task 任务 | testcase 用例)
   --object-id <value>     关联对象ID
   --extra <value>         附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK
-                          自动隔离每个附件。编辑器图片用 editor。需 23.0 / biz14.0 / max9.0 /
-                          ipd6.0 或更新版本
+                          自动隔离每个附件。编辑器图片用 editor。
   --data <json|@file|@->  JSON 对象、文件或显式标准输入
   -h, --help              显示命令帮助
 ```
 
-最低版本：22.0 / biz13.0 / max8.0 / ipd5.0。
+最低版本：23.0 / biz14.0 / max9.0 / ipd6.0。
 
 能力：写入或需服务端确认；批量：不支持；分页：不支持；本地文件：是，HTTP MCP 不可用。
 
@@ -8566,7 +8569,7 @@ Options:
 | --file | file | body | string | 是 | — | 本地文件路径，将按 multipart/form-data 上传<br>{"format":"binary"} |
 | --object-type | objectType | body | string | 否 | — | 关联对象类型(bug 缺陷 \| story 需求 \| task 任务 \| testcase 用例)<br>{} |
 | --object-id | objectID | body | integer | 否 | — | 关联对象ID<br>{"format":"int32"} |
-| --extra | extra | body | string | 否 | "" | 附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK 自动隔离每个附件。编辑器图片用 editor。需 23.0 / biz14.0 / max9.0 / ipd6.0 或更新版本<br>{"options":[{"value":"","label":"普通附件"},{"value":"editor","label":"文档编辑器图片"}]} |
+| --extra | extra | body | string | 否 | "" | 附件标记，默认为空字符串（普通附件）。指定所属对象并省略 --uid 时，SDK 自动隔离每个附件。编辑器图片用 editor。<br>{"options":[{"value":"","label":"普通附件"},{"value":"editor","label":"文档编辑器图片"}]} |
 
 <a id="action-file-update"></a>
 
