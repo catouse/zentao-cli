@@ -256,7 +256,7 @@ zentao link parse 'https://zentao.example.com/bug-view-329.html' --format=json
 
 ### API 覆盖与版本兼容
 
-CLI 使用 `zentao-api 0.9.15` 的注册表，提供 45 个模块、392 个操作，覆盖用例库（`caselib`）、任务工时（`effort`）、问题（`issue`）、风险（`risk`）、会议（`meeting`）、工作流（`workflow`）、文档（`doc`）、待办（`todo`）、地盘（`my`）和代码库（`repo`）等模块，并支持项目集/项目/执行下的关联列表、需求层级、附件上传和 Markdown 文档正文。使用 `zentao setting work-hours` 可查询每日可用工时和工时展示单位。
+CLI 使用 `zentao-api 0.9.16` 的注册表，提供 46 个模块、414 个操作，覆盖用例库（`caselib`）、任务工时（`effort`）、问题（`issue`）、风险（`risk`）、会议（`meeting`）、工作流（`workflow`）、文档（`doc`）、待办（`todo`）、地盘（`my`）、代码库空间（`space`）、代码库（`repo`）和合并请求（`ppm`）等模块，并支持项目集/项目/执行下的关联列表、需求层级、附件上传和 Markdown 文档正文。使用 `zentao setting work-hours` 可查询每日可用工时和工时展示单位。
 
 | 场景 | CLI 示例 | 使用条件 |
 | --- | --- | --- |
@@ -269,6 +269,12 @@ CLI 使用 `zentao-api 0.9.15` 的注册表，提供 45 个模块、392 个操�
 MCP 对应使用 `zentao_story` 的 `submitReview`、`review`，`zentao_testtask` 的 `linkCase`、`batchAssign`，以及 `zentao_task` 的 `update`。关联用例时，CLI 的 `--data` 和 MCP 的 `params` 都使用原字段名，例如 `{"case":[42,53],"version":[2,1]}`。
 
 创建产品需要选择流程时，运行 `zentao workflowgroup product-options` 获取可选流程的 ID 和名称，再把选中的 ID 传给 `zentao product create --workflow-group <id>`。
+
+查询可见代码库用 `zentao repo list-all`，按空间查克隆地址用 `zentao repo list 10 --fields id,name,url`。`repo update` 需传产品、访问权限和默认分支。服务端要求核验原值时，通过 `--data '{"space":10,"name":"demo"}'` 补传原空间和名称，MCP 使用 `params.data`。导入凭据和 Webhook 密钥请通过本地管道 `--data @-` 或受保护的 JSON 文件传入。
+
+**`space manage-members` 会移除名单外的普通成员。** 先用 `zentao space members 10 --fields account,role,group,repo --format=json` 核对原权限。每次只提交一个空间的完整普通成员名单，四个数组按账号逐行对应，`group` 和 `repo` 用二维 ID 数组保留空行。移除一人时使用 `space remove-member` 并指定 `--account`。
+
+`zentao ppm list --all-repo 1 --all` 查询所有可见代码库中打开的合并请求。`--all-repo 1` 指定范围，`--all` 负责翻页。`ppm review` 拒绝时需填写 `--opinion`，评审后分别核对 `reviewStatus` 和 `status`。
 
 从 SDK 0.9.0 升级后，脚本中的 `zentao my info` 改为 `zentao my profile`，MCP 工具 `zentao_my` 的 `action` 改为 `profile`。`zentao file get` 查询附件元数据，`zentao file read` 读取附件内容。各操作支持的禅道版本可通过 `--help` 查看。
 
@@ -304,7 +310,8 @@ SDK 0.8.1 的解除关联改为 `zentao relation unlink 8 --yes`，请求 `DELET
 | --- | --- | --- | --- | --- |
 | 原有操作 | 22.0 | biz13.0 | max8.0 | ipd5.0 |
 | 22.5 扩展操作 | 22.5 | biz13.5 | max8.5 | ipd5.5 |
-| 22.7 扩展操作（如 `repo list`） | 22.7 | biz13.7 | max8.7 | ipd5.7 |
+| `space list`、`repo list` 和 `repo create` 等 | 22.7 | biz13.7 | max8.7 | ipd5.7 |
+| 其余代码库空间、代码库操作及合并请求（`ppm`） | 23.1 | biz14.1 | max9.1 | ipd6.1 |
 
 版本只在同一系列内比较，未列出的系列不受支持。目前支持点分数字正式版本，不接受 alpha、beta、rc 等后缀。
 
