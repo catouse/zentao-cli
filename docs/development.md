@@ -29,6 +29,33 @@ zentao-cli/
 └── package.json
 ```
 
+## 本地检查
+
+首次开发时，在仓库根目录和 `site/` 下分别执行 `bun install --frozen-lockfile`。检查在本机运行，无需 GitHub Actions。
+
+| 命令 | 使用时机 | 检查范围 |
+| --- | --- | --- |
+| `bun run check:quick` | 开发中 | 相对 HEAD 的增量 lint 和测试、Bun 增量类型检查 |
+| `bun run check` | 功能完成、合并后 | 工作区的全量 lint、Bun 和 TypeScript 类型检查、全量测试、命令参考、构建、Node.js 入口版本 |
+| `bun run check:staged` | 暂存后、提交前 | 在隔离的暂存区快照上完整执行 `check`，结果可供推送复用 |
+| `bun run check:release` | 创建发布提交和标签前 | 完整执行 `check`，再验证本机独立版、npm 包清单、官网与品牌构建、WorkBuddy 本地安装和连接 |
+
+发布检查需要 npm 和 Node.js 22。当前 Node.js 版本不匹配时，脚本会尝试用 fnm 已安装的 22 版本执行 WorkBuddy 检查。该步骤可能需要访问 npm 仓库，整个检查过程不会发布或打标签。
+
+每个克隆只需启用一次推送检查。若已使用自定义钩子，请先整合现有钩子。
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+准备提交时，先用 `git diff --cached` 核对暂存内容，再运行 `bun run check:staged`。它每次都会重新检查暂存区对应的完整 Git 文件树，不包含未暂存的改动。直接推送到远端 `main` 也会检查实际推送的提交。
+
+两种检查都将文件树导出到临时目录，按两个锁文件安装依赖，并用 6 个进程跑全量测试。首次运行可从工作区的 `.cache/test-timings.json` 读取耗时记录，之后用上次快照的耗时安排测试顺序。
+
+推送钩子只复用当前工作树 Git 目录下 `zentao-check.json` 记录的最近一次成功检查。文件树、Bun 和 Node.js 版本、操作系统及 CPU 架构都必须一致，有效期为检查完成后 1 小时。仅修改提交说明可以复用。记录缺失、损坏、过期或不匹配时会重新完整检查，失败则中止推送。`check`、`check:quick` 和 `check:release` 都独立执行。
+
+单独推送其他分支或标签不会触发检查。通过 GitHub 网页合并 PR 时，先在本地验证合并结果。
+
 ## 测试
 
 项目使用 Bun 1.5 的 [bun:test](https://bun.com/docs/test/parallel)。`bun run test` 默认由 4 个进程并行执行测试文件。每个文件使用独立的全局环境，文件内的测试仍按原顺序执行。Bun 将文件耗时保存在 `.cache/test-timings.json`，后续优先运行耗时较长的文件。
@@ -38,7 +65,7 @@ zentao-cli/
 bun run test
 bun run coverage
 
-# 资源有限时与 CI 一样使用 2 个进程
+# 资源有限时使用 2 个进程
 bun run test -- --parallel=2
 
 # 串行排查或只运行一个文件
@@ -49,9 +76,15 @@ bun test tests/module-handler.test.ts
 bun run test -- --changed=HEAD
 ```
 
-`--changed` 适合开发时快速反馈。通过子进程启动 CLI、读取技能文件等依赖关系可能无法静态识别。CI 和发布前均执行全量测试。
+`--changed` 适合开发时快速反馈。通过子进程启动 CLI、读取技能文件等依赖关系可能无法静态识别，功能完成后请运行 `bun run check`。
 
-运行 `bun test tests/node-exit.test.ts` 可用当前 Node.js 验证登录和项目创建失败时的退出行为。测试会在临时目录构建 npm 入口，使用本地模拟服务，检查退出码、JSON 输出和已有凭据。Windows CI 分别使用 Node.js 24.14.0、24.16.0 和 24.20.0，检查是否出现 `UV_HANDLE_CLOSING` 断言。
+### 跨平台验收
+
+本地检查只覆盖当前环境。发布前或修改平台相关逻辑时，在对应环境补测并记录实际使用的系统和 Node.js 版本。
+
+- Linux 上使用最低支持版本 Node.js 18 运行 `bun run check`。
+- Windows 上分别使用 Node.js 24.14.0、24.16.0 和 24.20.0 运行 `bun test tests/node-exit.test.ts`，检查登录和项目创建时的退出码、JSON 输出、凭据和 `UV_HANDLE_CLOSING` 断言。
+- macOS、Linux 和 Windows 上使用 Node.js 22 运行 `bun run build:workbuddy --local`。发布检查已包含当前平台的这一步。
 
 ## 代码检查
 
@@ -65,7 +98,7 @@ bun run typecheck
 bun run typecheck:tsc
 ```
 
-CI 和发布前均运行 lint 和两套类型检查。lint 发现警告也会失败。Bun 的增量类型检查缓存保存在 `.cache/`。
+lint 发现警告也会失败。Bun 的增量类型检查缓存保存在 `.cache/`。
 
 ## 构建
 
